@@ -218,3 +218,42 @@ button:disabled {
   color: #525252;
   font-size: 12px;
 }
+
+#answersSection {
+  margin-top: 20px;
+}
+
+.answer {
+  overflow-wrap: anywhere;
+}
+
+.answer-text {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.6;
+  user-select: text;
+}
+
+.answer .actions {
+  margin-top: 10px;
+}
+
+.answer-count {
+  display: inline-block;
+  margin: 6px 0 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #ececec;
+}
+
+.answer-count.over-limit {
+  background: #fde8e7;
+  color: #981b1b;
+}
+
+.answer-count.under-limit {
+  background: #fff2c2;
+  color: #654600;
+}

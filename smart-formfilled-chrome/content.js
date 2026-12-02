@@ -13,8 +13,9 @@
   function visibleText(node) {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent;
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
-    if (node.matches(excludedText + "," + hidden) || getComputedStyle(node).display === "none" ||
-        getComputedStyle(node).visibility !== "visible") return "";
+    if (node.matches(excludedText + "," + hidden)) return "";
+    const { display, visibility } = getComputedStyle(node);
+    if (display === "none" || visibility !== "visible") return "";
     return [...node.childNodes].map(visibleText).join(" ");
   }
 
@@ -50,7 +51,7 @@
       (min === undefined || Number.isSafeInteger(min)) && (max === undefined || Number.isSafeInteger(max)));
   }
 
-  function nearText(field, direction, otherLabel) {
+  function nearText(field, direction) {
     const fragments = [];
     for (let anchor = field, depth = 0; anchor?.parentElement && depth < 3; anchor = anchor.parentElement, depth++) {
       if (anchor !== field && anchor.matches("form,fieldset,body")) break;
@@ -60,11 +61,13 @@
           if (node.matches(controls) || node.querySelector(controls) ||
               node.matches("fieldset,hr,iframe") ||
               (node.matches("label") && node.control && node.control !== field)) return fragments;
-          // Do not assign the next question's prompt to this field.
-          if (direction === "nextSibling" && otherLabel.test(node.tagName)) return fragments;
+          if (direction === "nextSibling" && node.matches("label,legend,h1,h2,h3,h4,h5,h6")) return fragments;
         }
         const text = clean(visibleText(node));
         if (!text) continue;
+        // A prompt immediately preceding the next control usually describes that control.
+        if (direction === "nextSibling" && node.nextElementSibling?.matches(controls) &&
+            !node.matches?.("small,[role=note]")) return fragments;
         fragments.push(text);
         inspected++;
       }
@@ -83,8 +86,8 @@
     const label = referencedText(field, "aria-labelledby") || clean(field.getAttribute("aria-label") || "") ||
       clean([...(field.labels || [])].map(visibleText).join(" "));
     const describedBy = referencedText(field, "aria-describedby");
-    const before = nearText(field, "previousSibling", /^$/);
-    const after = nearText(field, "nextSibling", /^(LABEL|LEGEND|H[1-6])$/);
+    const before = nearText(field, "previousSibling");
+    const after = nearText(field, "nextSibling");
     const legend = clean(visibleText(field.closest("fieldset")?.querySelector(":scope > legend") || field));
     const question = label || before.find(text => !/^(?:[（(]\s*)?\d+\s*(?:文字|字|[~〜-])/.test(text.normalize("NFKC"))) ||
       legend || describedBy;

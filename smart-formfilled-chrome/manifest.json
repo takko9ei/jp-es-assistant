@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "JP ES Form Assistant",
-  "version": "1.0.1",
-  "description": "日本就活・Entry Sheet 填写辅助工具",
+  "version": "2.0.0",
+  "description": "日本の就職活動向け ES 作成・クリップボード補助",
   "permissions": ["storage", "activeTab", "scripting", "sidePanel", "clipboardWrite", "nativeMessaging"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "action": {

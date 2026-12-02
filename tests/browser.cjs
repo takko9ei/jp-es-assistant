@@ -27,6 +27,14 @@ const fixtures = [
       ["参加した活動（50字以上、100字以下）", "text", "", "activity", 90, "", 50, 100, ["50字以上", "100字以下"]],
     ],
   },
+  {
+    file: "adjacent",
+    fields: [
+      ["自己紹介をしてください。（120字以内）", "textarea", "", "intro", null, "", null, 120, ["120字以内"]],
+      ["学生時代の経験を教えてください。（250〜350字）", "textarea", "", "experience", null, "", 250, 350, ["250〜350字"]],
+      ["補足事項を記入してください。", "textarea", "", "extra", null, "", null, 60, ["60文字以内"]],
+    ],
+  },
 ];
 
 function shellQuote(value) {
@@ -108,6 +116,7 @@ async function main() {
         timeout: real ? 195_000 : 15_000,
       });
       assert.match(await panel.locator("#analysisStatus").textContent(), /回答生成が完了しました/);
+      assert.equal(await panel.locator("#answerList .answer").count(), expected.length);
       if (real) {
         const generated = await panel.evaluate(() => [...answers.values()]);
         assert.equal(generated.length, expected.length);
@@ -117,6 +126,35 @@ async function main() {
           fieldIndex, actual: [...text].length, charCount, excerpt: [...text].slice(0, 55).join(""), materialRefs, note,
         }));
         console.log(JSON.stringify(summary, null, 2));
+      } else if (file === "labeled") {
+        const first = panel.locator('[data-field-index="1"]');
+        const second = panel.locator('[data-field-index="2"]');
+        const third = panel.locator('[data-field-index="3"]');
+        assert.equal(await second.locator(".over-limit").textContent(), "401 字（上限超過）");
+        assert.equal(await third.locator(".under-limit").textContent(), "199 字（下限未満）");
+        assert.equal(await panel.locator('[data-field-index="4"]').getByRole("button", { name: "回答をコピー" }).isDisabled(), true);
+        assert.equal(await first.locator(".answer-text").textContent(), "試験用");
+        await panel.bringToFront();
+        await panel.evaluate(() => {
+          const clipboard = navigator.clipboard;
+          const original = clipboard.writeText.bind(clipboard);
+          clipboard.writeText = async value => {
+            await original(value);
+            globalThis.copiedAnswerForTest = value;
+          };
+        });
+        await first.getByRole("button", { name: "回答をコピー" }).click();
+        await first.getByText("コピーしました。", { exact: true }).waitFor();
+        assert.equal(await panel.evaluate(() => globalThis.copiedAnswerForTest), "試験用");
+        await second.getByRole("button", { name: "再生成" }).click();
+        await second.getByText("再生成が完了しました。").waitFor();
+        assert.equal(await second.locator(".answer-text").textContent(), "再生成した回答");
+        assert.equal(await third.locator(".under-limit").textContent(), "199 字（下限未満）");
+        assert.deepEqual(await page.evaluate(() => ({
+          ...fieldTest,
+          values: [...document.querySelectorAll("input,textarea,select")].map(el => el.value),
+        })), { mutations: 0, events: 0, values: before });
+        console.log("Answer cards, actual character counts, warnings, clipboard and single-field retry OK");
       }
       console.log(`${file}.html: ${fields.length} fields; no values, DOM mutations or input/change events`);
     }
@@ -125,6 +163,10 @@ async function main() {
         name: "failure.md", mimeType: "text/markdown", buffer: Buffer.from("invalid model JSON"),
       });
       await panel.getByText("failure.md（1 ブロック）").waitFor();
+      const second = panel.locator('[data-field-index="2"]');
+      await second.getByRole("button", { name: "再生成" }).click();
+      await second.getByText(/再生成に失敗しました/).waitFor();
+      assert.equal(await second.locator(".answer-text").textContent(), "作".repeat(401));
       await page.bringToFront();
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
       await panel.locator("#analysisStatus").getByText(/有効な回答を返しませんでした/).waitFor();

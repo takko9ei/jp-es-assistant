@@ -1,74 +1,79 @@
-# JP ES Form Assistant
+# JP ES Form Assistant 2.0
 
-日本の就職活動におけるエントリーシート（ES）や応募フォームへの入力を効率化するChrome拡張機能です。
+日本の就職活動で使うエントリーシート（ES）の回答案を、手元の Markdown 素材から作る Chrome 拡張機能です。氏名・電話番号・住所・学歴・資格など、登録済みの個人資料もサイドパネルからコピーできます。
 
-## 開発背景
+## 使い方
 
-日本の就職活動では、企業ごとに異なる応募フォームに氏名、住所、学歴、資格、研究内容などを繰り返し入力する必要があります。
+1. Chrome で応募フォームを開き、拡張機能のアイコンからサイドパネルを表示します。
+2. 「素材」で UTF-8 の `.md` ファイルを取り込みます。取り込んだ原文はプレビュー・コピー・削除ができ、同名のファイルを選ぶと差し替わります。`#`〜`###` の見出しに沿って、見出しの階層と本文が索引化されます。
+3. 「フォームを分析」を押します。設問、フィールドの種類、名前、ID、プレースホルダー、文字数条件がフォーム順に表示されます。その一覧と Markdown の索引を使って、Codex が回答案を生成します。
+4. 回答案と引用した素材を確認します。文字数は拡張機能が数え、上限を超えると赤、下限に満たないと黄で表示します。各欄の「回答をコピー」でコピーし、自分で応募フォームへ貼り付けます。「再生成」では対象の欄だけを、現在の素材で再生成できます。
 
-また、企業によって「高校」と「高校名」、「電話」と「電話番号」など、同じ情報でも項目名や入力形式が異なるため、ブラウザ標準の自動入力機能だけでは十分に対応できない場合があります。
+「資料編集」で個人資料を更新して「保存」すると、「コピー」タブから選べます。旧版の保存済み資料、電話番号の分割・国際形式、住所や氏名の結合も引き続き利用できます。Codex が検出できないと分析ボタンが無効になり、コピー機能と素材のプレビューは利用できます。Host のセットアップ後は「Codex を再検出」を押します。生成に失敗した場合も抽出済みの欄が残り、素材から必要な部分を手動でコピーできます。
 
-自身の就職活動で感じたこうした課題を解決するため、本ツールを個人開発しました。
+## Chrome にインストール
 
-## 主な機能
-
-- 基本情報・学歴・資格・ES回答などの登録と管理
-- Chromeのサイドパネルから登録情報を参照
-- 選択した情報をWebフォームの入力欄に挿入
-- 電話番号や住所など、異なる入力形式への対応
-- 登録データのローカル保存
-
-## 使用技術
-
-| Category | Technology |
-| --- | --- |
-| Frontend | HTML5, CSS3, JavaScript (ES6+) |
-| Browser Extension | Chrome Extension Manifest V3 |
-| UI | Chrome Side Panel API |
-| Data Storage | Chrome Storage API |
-| Form Interaction | Content Scripts, DOM Manipulation |
-| Version Control | Git, GitHub |
-
-## インストール方法
-
-1. 本リポジトリをクローン、またはZIP形式でダウンロードします。
+1. このフォークをクローンします。
 
    ```bash
-   git clone https://github.com/yuki2002penguin/JP-ES-assistant.git
+   git clone https://github.com/takko9ei/jp-es-assistant.git
    ```
 
-2. Google Chromeで `chrome://extensions/` を開きます。
-3. 右上の「デベロッパーモード」を有効にします。
-4. 「パッケージ化されていない拡張機能を読み込む」をクリックします。
-5. ダウンロードしたプロジェクトのフォルダを選択します。
+2. Chrome の `chrome://extensions/` でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」から `smart-formfilled-chrome/` を選びます。
+3. 拡張機能の詳細に表示される 32 文字の ID を控えます。
 
-## 使用方法
+## Native Messaging Host をインストール
 
-1. 拡張機能のサイドパネルを開きます。
-2. 就職活動で使用する情報を登録します。
-3. 応募フォームのページを開きます。
-4. 入力したい項目を選択し、登録済みの情報を挿入します。
-<img width="1672" height="941" alt="image" src="https://github.com/user-attachments/assets/ac6076d6-5811-4460-a2af-393f1467d545" />
+回答生成には、**Chrome を使う同じコンピューター**に Node.js 22 以降と最近の Codex CLI が必要です。端末で `codex --version` が成功することを確認し、`codex login` で自分の ChatGPT アカウントにログインします。以下のコマンドはクローン先で実行し、例の ID は実際の拡張機能 ID に置き換えます。
 
+### macOS
 
-## 設計上の工夫
+```bash
+./native-host/install-macos.sh abcdefghijklmnopabcdefghijklmnop
+```
 
-### 異なる応募フォームへの対応
+スクリプトは現在の端末の Node.js と `PATH` をランチャーに記録し、Host マニフェストを `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/` に登録します。
 
-企業ごとにフォームの構造や項目名が異なることを考慮し、特定のWebサイトに依存しない入力支援を目指しました。
+### Windows
 
-### ユーザーによる入力の制御
+```powershell
+.\native-host\install-windows.ps1 -ExtensionId abcdefghijklmnopabcdefghijklmnop
+```
 
-完全自動入力ではなく、ユーザーが必要な情報を選択して入力する方式を採用しています。これにより、意図しない入力を防ぎながら、繰り返し入力する負担を軽減します。
+コマンドは PowerShell で実行します。スクリプトは `%LOCALAPPDATA%\JP ES Assistant\NativeMessagingHosts\` に Host をインストールし、`HKCU\Software\Google\Chrome\NativeMessagingHosts` に登録します。Node.js と Codex CLI は Chrome からも見えるユーザーまたはシステムの `PATH` に入れてください。`PATH` を変更した直後は Chrome を完全に終了してから開き直します。
 
-### プライバシーへの配慮
+拡張機能 ID や Host を更新した場合はインストールコマンドを再実行し、サイドパネルを開き直すか「Codex を再検出」を押します。macOS では Node.js の場所や `PATH` を変更した場合も再実行します。Host は指定した拡張機能 ID からの接続を受け付けます。 [Chrome の Native Messaging 仕様](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
 
-登録情報は `chrome.storage.local` を利用してブラウザ内に保存する設計としています。個人情報の管理に外部データベースを必要としません。
+## 3 層の構成とデータの扱い
 
-## 今後の改善予定
+| 層 | 役割 |
+| --- | --- |
+| Chrome サイドパネル | 個人資料と Markdown を `chrome.storage.local` に保存。フォーム一覧と回答案の表示、文字数の計測、クリップボードへのコピーを担当。 |
+| 読み取り専用の抽出スクリプト | 分析ボタンを押したときだけ、アクティブタブの `input`、`textarea`、`select` から構造を取得。同一オリジンの iframe とアクセス可能な Shadow DOM を含む。 |
+| Node.js Native Messaging Host | `codex --version` で起動を確認。フォームの構造と素材を `codex exec` に渡し、回答の JSON スキーマを検証して返す。生成は 180 秒で打ち切る。 |
 
-- 対応するフォーム形式の拡充
-- 登録情報のインポート・エクスポート機能
-- 入力操作およびUI/UXの改善
-- フォーム項目の認識精度の向上
+**拡張機能は応募フォームの DOM や入力欄を変更しません。** ページへの入力は利用者が手動で行います。入力済みの値や、個人資料タブの保存内容は分析タスクに含まれません。フォームの設問・構造と取り込んだ Markdown の本文は、生成時に利用者の Codex CLI を経由して Codex に送信されます。
 
+クロスオリジン iframe、閉じた Shadow DOM、Chrome の内部ページは抽出対象外です。非表示、無効、読み取り専用の欄と、パスワードやファイル選択などの特殊な欄は省きます。設問との結び付けはラベル、ARIA 属性、周囲のテキストから推定するため、一覧で確認してください。文中の文字数条件には Unicode コードポイント数、HTML の `maxlength` にはブラウザーと同じ UTF-16 コード単位を使います。
+
+## 開発者向け検証
+
+Linux で Node.js と拡張機能を読み込める Chrome for Testing または Chromium を用意します。Playwright はテスト実行にだけ使います。
+
+```bash
+test_dir=$(mktemp -d)
+npm install --prefix "$test_dir" playwright-core
+export NODE_PATH="$test_dir/node_modules"
+export CHROME_PATH=/path/to/chrome
+
+node tests/native.cjs
+node tests/browser.cjs
+# Codex でログイン済みの場合に実際の CLI を使って検証
+node tests/browser.cjs --codex
+```
+
+ブラウザーテストは一時プロファイルを使います。自作のフォーム 3 ページで設問、字数、欄の順序を比較し、フォームの値、DOM、イベントに対する無変更も確認します。通常のテストは模擬 CLI を、`--codex` は開発機にインストールされた CLI と架空の Markdown 素材を使います。
+
+## フォークについて
+
+本リポジトリは、上流の JP ES Assistant の個人資料管理を引き継ぎ、Markdown 素材庫、読み取り専用のフォーム分析、Codex 連携を加えた独自の改修版です。 [上流の JP ES Assistant](https://github.com/yuki2002penguin/JP-ES-assistant)

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { delimiter, join, resolve } = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { chromium } = require("playwright-core");
 
 const origin = "http://fixture.jp-es.test";
@@ -70,7 +71,11 @@ async function main() {
       executablePath: process.env.CHROME_PATH,
       channel: process.env.CHROME_PATH ? undefined : "chromium",
       env,
-      args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
+      args: [
+        "--disable-extensions-except=" + extension,
+        "--load-extension=" + extension,
+        "--disable-extensions-file-access-check",
+      ],
     });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
     const extensionOrigin = `chrome-extension://${extensionId}/`;
@@ -90,9 +95,11 @@ async function main() {
     await panel.locator("#materialList summary").waitFor();
 
     const page = await context.newPage();
-    for (const { file, fields: expected } of (real ? fixtures.slice(0, 1) : fixtures)) {
-      const url = `${origin}/${file}.html`;
-      await page.route(url, route => route.fulfill({ path: join(__dirname, "fixtures", file + ".html") }));
+    const cases = real ? fixtures.slice(0, 1) : [...fixtures, { ...fixtures[0], local: true }];
+    for (const { file, fields: expected, local } of cases) {
+      const path = join(__dirname, "fixtures", file + ".html");
+      const url = local ? pathToFileURL(path).href : `${origin}/${file}.html`;
+      if (!local) await page.route(url, route => route.fulfill({ path }));
       await page.goto(url);
       await page.bringToFront();
       const before = await page.evaluate(() => {
@@ -105,7 +112,11 @@ async function main() {
       });
 
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
-      await panel.waitForFunction(count => document.querySelectorAll("#fieldList li").length === count, expected.length);
+      await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled, undefined, {
+        timeout: real ? 195_000 : 15_000,
+      });
+      assert.match(await panel.locator("#analysisStatus").textContent(), /回答生成が完了しました/);
+      assert.equal(await panel.locator("#fieldList li").count(), expected.length);
       const fields = await panel.evaluate(() => extractActiveFields());
       assert.deepEqual(fields.map(({ index }) => index), expected.map((_, i) => i + 1));
       assert.deepEqual(fields.map(({ question, type, id, name, maxLength, placeholder, length }) =>
@@ -116,10 +127,6 @@ async function main() {
         values: [...document.querySelectorAll("input,textarea,select")].map(el => el.value),
       }));
       assert.deepEqual(after, { mutations: 0, events: 0, values: before });
-      await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled, undefined, {
-        timeout: real ? 195_000 : 15_000,
-      });
-      assert.match(await panel.locator("#analysisStatus").textContent(), /回答生成が完了しました/);
       assert.equal(await panel.locator("#answerList .answer").count(), expected.length);
       if (real) {
         const generated = await panel.evaluate(() => [...answers.values()]);
@@ -130,7 +137,7 @@ async function main() {
           fieldIndex, actual: [...text].length, charCount, excerpt: [...text].slice(0, 55).join(""), materialRefs, note,
         }));
         console.log(JSON.stringify(summary, null, 2));
-      } else if (file === "labeled") {
+      } else if (file === "labeled" && !local) {
         const first = panel.locator('[data-field-index="1"]');
         const second = panel.locator('[data-field-index="2"]');
         const third = panel.locator('[data-field-index="3"]');
@@ -160,7 +167,7 @@ async function main() {
         })), { mutations: 0, events: 0, values: before });
         console.log("Answer cards, actual character counts, warnings, clipboard and single-field retry OK");
       }
-      console.log(`${file}.html: ${fields.length} fields; no values, DOM mutations or input/change events`);
+      console.log(`${local ? "file://" : "http://"} ${file}.html: ${fields.length} fields; no values, DOM mutations or input/change events`);
     }
     if (!real) {
       await panel.locator("#materialFiles").setInputFiles({
@@ -174,7 +181,7 @@ async function main() {
       await page.bringToFront();
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
       await panel.locator("#analysisStatus").getByText(/有効な回答を返しませんでした/).waitFor();
-      assert.equal(await panel.locator("#fieldList li").count(), fixtures.at(-1).fields.length);
+      assert.equal(await panel.locator("#fieldList li").count(), cases.at(-1).fields.length);
       console.log("Host unavailable fallback, native ping, generation, and invalid JSON recovery OK");
     }
   } finally {

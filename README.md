@@ -1,4 +1,4 @@
-# JP ES Form Assistant 2.0
+# JP ES Form Assistant 2.0.2
 
 日本の就職活動で使うエントリーシート（ES）の回答案を、手元の Markdown 素材から作る Chrome 拡張機能です。氏名・電話番号・住所・学歴・資格など、登録済みの個人資料もサイドパネルからコピーできます。
 
@@ -22,6 +22,8 @@
 2. Chrome の `chrome://extensions/` でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」から `smart-formfilled-chrome/` を選びます。
 
 拡張機能 ID は `kbjamkkcihacdimbicccmbnjjcdlaihk` に固定されています。
+
+ローカルの `file://` ページで「フォームを分析」を使う前に、`chrome://extensions/` でこの拡張機能の「詳細」を開き、「ファイルの URL へのアクセスを許可する」をオンにしてください。`https://` の本番 ES サイトでは、この設定は不要です。
 
 ## Native Messaging Host をインストール
 
@@ -73,7 +75,7 @@ node tests/browser.cjs
 node tests/browser.cjs --codex
 ```
 
-ブラウザーテストは一時プロファイルを使います。自作のフォーム 3 ページで設問、字数、欄の順序を比較し、フォームの値、DOM、イベントに対する無変更も確認します。通常のテストは模擬 CLI を、`--codex` は開発機にインストールされた CLI と架空の Markdown 素材を使います。
+ブラウザーテストは一時プロファイルを使います。自作のフォーム 3 ページで設問、字数、欄の順序を比較し、フォームの値、DOM、イベントに対する無変更も確認します。通常のテストは模擬 CLI を使い、フォームの 1 ページは `file://` でも開きます。`--codex` は開発機にインストールされた CLI と架空の Markdown 素材を使います。
 
 ## フォークについて
 

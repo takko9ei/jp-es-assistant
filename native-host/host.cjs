@@ -3,15 +3,29 @@
 
 const { spawn } = require("node:child_process");
 const { constants } = require("node:fs");
-const { access, copyFile, mkdtemp, readFile, rm, stat } = require("node:fs/promises");
-const { endianness, tmpdir } = require("node:os");
-const { delimiter, isAbsolute, join } = require("node:path");
+const { access, appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat } = require("node:fs/promises");
+const { endianness, homedir, tmpdir } = require("node:os");
+const { delimiter, dirname, isAbsolute, join } = require("node:path");
 
 const MAX_REQUEST = 4 * 1024 * 1024;
 const MAX_REPLY = 1024 * 1024;
 const HOST_ORDER = endianness() === "LE" ? "LE" : "BE";
 const WINDOWS = process.platform === "win32";
-const GENERATION_TIMEOUT = 180_000;
+const GENERATION_TIMEOUT = 600_000;
+const HEARTBEAT_INTERVAL = 30_000;
+const BATCH_SIZE = 8;
+const DIAGNOSTIC_BYTES = 4_096;
+const STDERR_SUMMARY_LENGTH = 300;
+const CLI_ERROR_PREFIXES = [
+  /^(?:unexpected argument|unknown option|unrecognized option)\b/i,
+  /^(?:unexpected |HTTP )?status(?: code)?[ :]+[45]\d{2}\b/i,
+  /^(?:not logged in|missing (?:API key|authentication)|please (?:run )?[`']?codex login)\b/i,
+  /^stream disconnected before completion\b/i,
+  /^failed to (?:connect|read stdin|parse (?:configuration|output schema)|write (?:the )?(?:last message|output file))\b/i,
+  /^(?:network|connection) (?:error|refused|reset|timed out)\b/i,
+  /^(?:(?:request|operation|connection) timeout|(?:request |operation )?timed out)\b/i,
+  /^(?:rate limit(?: exceeded)?|context (?:length|window) (?:exceeded|limit)|model (?:not found|is not supported))\b/i,
+];
 let activeChild;
 
 class HostError extends Error {
@@ -166,67 +180,214 @@ function stopChild(child) {
   }
 }
 
-async function runCodex(args, { cwd, input = "", timeout, onStart }) {
-  const command = await codexCommand(args);
-  return new Promise((resolve, reject) => {
+function logPath() {
+  if (WINDOWS) return join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "JP ES Assistant", "host.log");
+  if (process.platform === "darwin") return join(homedir(), "Library", "Logs", "JP-ES-Assistant", "host.log");
+  return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "jp-es-assistant", "host.log");
+}
+
+function captureTail() {
+  let tail = Buffer.alloc(0);
+  let bytes = 0;
+  return {
+    add(chunk) {
+      bytes += chunk.length;
+      tail = Buffer.concat([tail, chunk.subarray(-DIAGNOSTIC_BYTES)]).subarray(-DIAGNOSTIC_BYTES);
+    },
+    get bytes() { return bytes; },
+    get lines() {
+      const lines = tail.toString("utf8").split(/\r?\n/);
+      if (bytes > tail.length) lines.shift(); // The first line may start in the middle of private data.
+      return lines;
+    },
+  };
+}
+
+function cliDiagnostic(line) {
+  // Both streams can contain the prompt, model output, paths, or credentials. Keep only known CLI metadata.
+  line = line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trim();
+  const version = line.match(/^(?:OpenAI Codex|codex-cli) v?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/i);
+  if (version) return version[0];
+  const progress = line.match(/^(?:Reading (?:additional )?(?:prompt|input) from stdin\.{0,3}|Reconnecting\.\.\. [1-9]\d?\/[1-9]\d?)$/i);
+  if (progress) return progress[0];
+  const traced = line.match(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s+(ERROR|WARN)\s+codex_[\w:]+:\s*(.*)$/);
+  const labeled = traced || line.match(/^(ERROR|WARN(?:ING)?):\s*(.*)$/i);
+  if (labeled) return `${labeled[1]}: ${diagnosticMessage(labeled[2])}`;
+  return "";
+}
+
+function diagnosticMessage(message) {
+  for (const pattern of CLI_ERROR_PREFIXES) {
+    const match = pattern.exec(message);
+    if (match) return match[0];
+  }
+  return "[details omitted]";
+}
+
+function stdoutDiagnostic(line) {
+  try {
+    const event = JSON.parse(line);
+    switch (event?.type) {
+      case "thread.started": return "thread.started";
+      case "turn.started": return "turn.started";
+      case "turn.completed": return "turn.completed";
+      case "turn.failed": return `turn.failed: ${diagnosticMessage(event.error?.message ?? "")}`;
+      case "error": return `error: ${diagnosticMessage(event.message ?? "")}`;
+      default: return "";
+    }
+  } catch {
+    return cliDiagnostic(line);
+  }
+}
+
+function diagnosticTail(stream, format) {
+  return stream.lines.map(format).filter(Boolean).join("\n").slice(-DIAGNOSTIC_BYTES);
+}
+
+async function writeLog(entry) {
+  try {
+    const path = logPath();
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await appendFile(path, JSON.stringify(entry) + "\n", { mode: 0o600 });
+  } catch {
+    // An unwritable log directory must not prevent a response to the side panel.
+  }
+}
+
+async function runCodex(args, { cwd, input = "", timeout, metadata, readOutput }) {
+  const start = performance.now();
+  const timestamp = new Date().toISOString();
+  const stdout = captureTail();
+  const stderr = captureTail();
+  let exitCode = null;
+  let signal = null;
+  let errorCode;
+  let stderrTail;
+  try {
+    const command = await codexCommand(args);
     const child = spawn(command.executable, command.args, {
       cwd,
       env: command.env,
       windowsVerbatimArguments: command.windowsVerbatimArguments,
       detached: !WINDOWS,
       windowsHide: true,
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
     activeChild = child;
-    const timer = setTimeout(() => {
-      stopChild(child);
-      child.unref();
-      reject(new HostError("CODEX_TIMEOUT", `Codex が ${timeout / 1000} 秒以内に応答しませんでした。`));
-    }, timeout);
-    child.once("error", () => {
-      clearTimeout(timer);
-      reject(new HostError("CODEX_UNAVAILABLE", "Codex CLI を起動できません。PATH とインストールを確認してください。"));
+    child.stdout.on("data", stdout.add);
+    child.stderr.on("data", stderr.add);
+    let timedOut = false;
+    let launchFailed = false;
+    [exitCode, signal] = await new Promise(resolve => {
+      let terminationTimer;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stopChild(child);
+        // Allow already-written output to drain, even if a descendant holds a pipe open.
+        terminationTimer = setTimeout(() => {
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.unref();
+          finish(child.exitCode, child.signalCode);
+        }, 2_000);
+      }, timeout);
+      function finish(code, signal) {
+        clearTimeout(timer);
+        clearTimeout(terminationTimer);
+        if (activeChild === child) activeChild = undefined;
+        resolve([code, signal]);
+      }
+      child.once("error", () => { launchFailed = true; });
+      child.once("close", finish);
+      child.stdin.on("error", () => {}); // A CLI that exits early closes the pipe.
+      child.stdin.end(input);
     });
-    child.once("close", code => {
-      clearTimeout(timer);
-      activeChild = undefined;
-      if (code === 0) resolve();
-      else reject(new HostError("CODEX_FAILED", `Codex CLI が失敗しました（終了コード ${code ?? "不明"}）。端末でログイン状態を確認してください。`));
+    if (timedOut) throw new HostError("CODEX_TIMEOUT", `Codex が ${timeout / 1000} 秒以内に応答しませんでした。`);
+    if (launchFailed) throw new HostError("CODEX_UNAVAILABLE", "Codex CLI を起動できません。PATH とインストールを確認してください。");
+    if (exitCode !== 0) {
+      throw new HostError("CODEX_FAILED", `Codex CLI が失敗しました（終了コード ${exitCode ?? "不明"}）。`);
+    }
+    return await readOutput?.();
+  } catch (error) {
+    errorCode = error instanceof HostError ? error.code : "HOST_ERROR";
+    if (error instanceof HostError) {
+      stderrTail = diagnosticTail(stderr, cliDiagnostic);
+      const summary = stderrTail.replaceAll("\n", " / ").slice(-STDERR_SUMMARY_LENGTH);
+      error.message += ` stderr: ${summary || (stderr.bytes ? "表示できる診断情報なし" : "出力なし")}（host.log を参照）。`;
+    }
+    throw error;
+  } finally {
+    await writeLog({
+      timestamp, args, ...metadata, inputBytes: Buffer.byteLength(input), timeoutMs: timeout,
+      durationMs: Math.round(performance.now() - start), exitCode, signal, errorCode,
+      stderrBytes: stderr.bytes, stderrTail: stderrTail ?? diagnosticTail(stderr, cliDiagnostic),
+      stdoutBytes: stdout.bytes, stdoutTail: diagnosticTail(stdout, stdoutDiagnostic),
     });
-    child.once("spawn", () => {
-      if (onStart) onStart().catch(() => stopChild(child));
-    });
-    child.stdin.on("error", () => {}); // A CLI that exits early closes the pipe.
-    child.stdin.end(input);
-  });
+  }
 }
 
-async function generate(request) {
+async function readAnswers(cwd, request) {
+  try {
+    const answerFile = join(cwd, "answer.json");
+    if ((await stat(answerFile)).size > MAX_REPLY) throw new HostError("OUTPUT_TOO_LARGE", "Codex の出力が 1 MB を超えています。");
+    const result = JSON.parse(await readFile(answerFile, "utf8"));
+    if (validateAnswer(result, request.fields, request.materials)) {
+      const byIndex = new Map(result.answers.map(answer => [answer.fieldIndex, answer]));
+      return request.fields.map(field => byIndex.get(field.index));
+    }
+  } catch (error) {
+    if (error instanceof HostError) throw error;
+  }
+  throw new HostError("INVALID_OUTPUT", "Codex が指定の JSON 形式で有効な回答を返しませんでした。");
+}
+
+async function generateBatch(request, batch, totalBatches) {
   const cwd = await mkdtemp(join(tmpdir(), "jp-es-codex-"));
   try {
     await copyFile(join(__dirname, "output-schema.json"), join(cwd, "schema.json"));
-    await runCodex([
+    return await runCodex([
       "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-      "--disable", "shell_tool", "--disable", "apps", "-c", "web_search=disabled",
+      "--disable", "shell_tool", "--disable", "apps", "-c", "web_search=disabled", "--json",
       "--output-schema", "schema.json", "--output-last-message", "answer.json", "-",
     ], {
       cwd,
       input: promptFor(request),
       timeout: GENERATION_TIMEOUT,
-      onStart: () => send({ status: "generating" }),
+      metadata: { batch, totalBatches, fieldCount: request.fields.length, materialCount: request.materials.length },
+      readOutput: () => readAnswers(cwd, request),
     });
-    try {
-      const answerFile = join(cwd, "answer.json");
-      if ((await stat(answerFile)).size > MAX_REPLY) throw new HostError("OUTPUT_TOO_LARGE", "Codex の出力が 1 MB を超えています。");
-      const result = JSON.parse(await readFile(answerFile, "utf8"));
-      if (validateAnswer(result, request.fields, request.materials)) return result;
-    } catch (error) {
-      if (error instanceof HostError) throw error;
-    }
-    throw new HostError("INVALID_OUTPUT", "Codex が指定の JSON 形式で有効な回答を返しませんでした。");
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+async function generate({ fields, materials }) {
+  const started = performance.now();
+  const totalBatches = Math.ceil(fields.length / BATCH_SIZE);
+  const answers = [];
+  const failures = [];
+  let batch = 1;
+  const report = () => send({
+    status: "generating", elapsedSeconds: Math.floor((performance.now() - started) / 1_000), batch, totalBatches,
+  });
+  const heartbeat = setInterval(() => report().catch(() => {}), HEARTBEAT_INTERVAL);
+  try {
+    for (let offset = 0; offset < fields.length; offset += BATCH_SIZE) {
+      batch = offset / BATCH_SIZE + 1;
+      await report();
+      const batchFields = fields.slice(offset, offset + BATCH_SIZE);
+      try {
+        answers.push(...await generateBatch({ fields: batchFields, materials }, batch, totalBatches));
+      } catch (error) {
+        if (totalBatches === 1) throw error;
+        failures.push({ fieldIndices: batchFields.map(field => field.index), error: errorPayload(error) });
+      }
+    }
+  } finally {
+    clearInterval(heartbeat);
+  }
+  return failures.length ? { answers, failures } : { answers };
 }
 
 async function main() {

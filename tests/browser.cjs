@@ -61,7 +61,7 @@ async function main() {
   try {
     const bin = join(profile, "bin");
     await mkdir(bin);
-    const env = { ...process.env };
+    const env = { ...process.env, XDG_STATE_HOME: join(profile, "state") };
     if (!real) {
       const mock = join(bin, "codex");
       await writeFile(mock, await readFile(join(__dirname, "mock-codex.cjs")), { mode: 0o700 });
@@ -113,7 +113,7 @@ async function main() {
 
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
       await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled, undefined, {
-        timeout: real ? 195_000 : 15_000,
+        timeout: real ? 620_000 : 15_000,
       });
       assert.match(await panel.locator("#analysisStatus").textContent(), /回答生成が完了しました/);
       assert.equal(await panel.locator("#fieldList li").count(), expected.length);
@@ -183,6 +183,35 @@ async function main() {
       await panel.locator("#analysisStatus").getByText(/有効な回答を返しませんでした/).waitFor();
       assert.equal(await panel.locator("#fieldList li").count(), cases.at(-1).fields.length);
       console.log("Host unavailable fallback, native ping, generation, and invalid JSON recovery OK");
+
+      const materialBlocks = Array.from({ length: 32 }, (_, i) => `## 素材 ${i + 1}\nbatch fixture`).join("\n\n");
+      await panel.locator("#materialFiles").setInputFiles({
+        name: "batch.md", mimeType: "text/markdown", buffer: Buffer.from(materialBlocks),
+      });
+      await panel.getByText("batch.md（32 ブロック）").waitFor();
+      await panel.evaluate(() => chrome.storage.local.remove(["materials.md", "failure.md"].map(name => MATERIAL_PREFIX + name)));
+      await panel.waitForFunction(() => getMaterialBlocks().length === 32);
+
+      const batchUrl = `${origin}/batch.html`;
+      await page.route(batchUrl, route => route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: Array.from({ length: 17 }, (_, i) => `<label>設問 ${i + 1} <textarea></textarea></label>`).join("\n"),
+      }));
+      await page.goto(batchUrl);
+      await page.bringToFront();
+      await panel.locator("#analyzeBtn").evaluate(button => button.click());
+      await panel.locator("#analysisStatus").getByText(/秒経過、2 \/ 3 バッチ/).waitFor();
+      await panel.locator("#analysisStatus").getByText("9 件の回答生成が完了しました。 8 件の生成に失敗しました。").waitFor();
+      assert.deepEqual(await panel.locator("#answerList .answer").evaluateAll(cards => cards.map(card => Number(card.dataset.fieldIndex))),
+        Array.from({ length: 17 }, (_, i) => i + 1));
+      assert.equal(await panel.locator("#answerList").getByText(/回答の生成に失敗しました.*stderr: ERROR: network error/).count(), 8);
+      assert.equal(await panel.locator('[data-field-index="8"] .answer-text').textContent(), "回答 8");
+      assert.equal(await panel.locator('[data-field-index="17"] .answer-text').textContent(), "回答 17");
+      const failed = panel.locator('[data-field-index="9"]');
+      await failed.getByRole("button", { name: "再生成" }).click();
+      await failed.getByText("再生成が完了しました。").waitFor();
+      assert.equal(await failed.locator(".answer-text").textContent(), "回答 9");
+      console.log("17 fields in 3 batches, 32 material blocks, partial failure, progress and per-field retry OK");
     }
   } finally {
     await context?.close();

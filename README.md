@@ -1,4 +1,4 @@
-# JP ES Form Assistant 2.0.2
+# JP ES Form Assistant 2.0.3
 
 日本の就職活動で使うエントリーシート（ES）の回答案を、手元の Markdown 素材から作る Chrome 拡張機能です。氏名・電話番号・住所・学歴・資格など、登録済みの個人資料もサイドパネルからコピーできます。
 
@@ -53,7 +53,15 @@ Host は既定で固定 ID からの接続を受け付けます。別の ID を�
 | --- | --- |
 | Chrome サイドパネル | 個人資料と Markdown を `chrome.storage.local` に保存。フォーム一覧と回答案の表示、文字数の計測、クリップボードへのコピーを担当。 |
 | 読み取り専用の抽出スクリプト | 分析ボタンを押したときだけ、アクティブタブの `input`、`textarea`、`select` から構造を取得。同一オリジンの iframe とアクセス可能な Shadow DOM を含む。 |
-| Node.js Native Messaging Host | `codex --version` で起動を確認。フォームの構造と素材を `codex exec` に渡し、回答の JSON スキーマを検証して返す。生成は 180 秒で打ち切る。 |
+| Node.js Native Messaging Host | `codex --version` で起動を確認。フォームを最大 8 欄ずつに分け、各バッチにすべての素材を渡す。回答の JSON スキーマを検証し、バッチごとの結果をまとめて返す。1 バッチの制限は 600 秒。 |
+
+サイドパネルは生成の経過時間を 30 秒ごとに更新します。複数バッチの生成で一部が失敗した場合、成功した回答は表示され、失敗した欄は個別に再生成できます。
+
+生成がタイムアウトした場合や CLI が失敗した場合、サイドパネルに stderr の診断概要が表示されます。`host.log` には実行日時、引数、欄数、素材数、経過時間、終了コード、および stdout と stderr の末尾各 4 KB から抽出した CLI の診断情報を 1 回の呼び出しにつき 1 行記録します。素材本文、設問、回答はログの対象外です。
+
+- macOS `~/Library/Logs/JP-ES-Assistant/host.log`
+- Windows `%LOCALAPPDATA%\JP ES Assistant\host.log`
+- Linux `${XDG_STATE_HOME:-$HOME/.local/state}/jp-es-assistant/host.log`
 
 **拡張機能は応募フォームの DOM や入力欄を変更しません。** ページへの入力は利用者が手動で行います。入力済みの値や、個人資料タブの保存内容は分析タスクに含まれません。フォームの設問・構造と取り込んだ Markdown の本文は、生成時に利用者の Codex CLI を経由して Codex に送信されます。
 

@@ -151,11 +151,14 @@ async function checkNative() {
 async function generateAnswers(targetFields, materialBlocks, status = analysisStatus) {
   status.textContent = "Codex の起動を待機中…";
   const reply = await callNative({ fields: targetFields, materials: materialBlocks }, {
-    timeout: 190_000,
-    onStatus: () => { status.textContent = "Codex で回答を生成中…"; },
+    timeout: 610_000,
+    onStatus: ({ elapsedSeconds = 0, batch = 1, totalBatches = 1 }) => {
+      const progress = totalBatches > 1 ? `、${batch} / ${totalBatches} バッチ` : "";
+      status.textContent = `Codex で回答を生成中…（${elapsedSeconds} 秒経過${progress}）`;
+    },
   });
   if (!Array.isArray(reply?.answers)) throw new Error("Codex から有効な回答が届きませんでした。");
-  return reply.answers;
+  return reply;
 }
 
 async function refreshNativeAfterError(error) {
@@ -172,7 +175,7 @@ async function regenerateAnswer(field, card, status) {
   busy = true;
   updateAnalysisButtons();
   try {
-    const [answer] = await generateAnswers([field], source, status);
+    const { answers: [answer] } = await generateAnswers([field], source, status);
     answers.set(field.index, answer);
     const replacement = createAnswerCard(field, answer);
     replacement.querySelector(".status").textContent = "再生成が完了しました。";
@@ -206,10 +209,21 @@ analyzeBtn.addEventListener("click", async () => {
       analysisStatus.textContent = "入力欄が見つかりませんでした。";
       return;
     }
-    const generated = await generateAnswers(fields, source);
+    const { answers: generated, failures = [] } = await generateAnswers(fields, source);
     answers = new Map(generated.map(answer => [answer.fieldIndex, answer]));
+    let failedCount = 0;
+    for (const { fieldIndices, error } of failures) {
+      for (const fieldIndex of fieldIndices) {
+        answers.set(fieldIndex, {
+          fieldIndex, text: "", charCount: 0, materialRefs: [],
+          note: `回答の生成に失敗しました（${error.message}）`,
+        });
+        failedCount++;
+      }
+    }
     renderAnswers();
-    analysisStatus.textContent = `${answers.size} 件の回答生成が完了しました。`;
+    analysisStatus.textContent = `${generated.length} 件の回答生成が完了しました。` +
+      (failedCount ? ` ${failedCount} 件の生成に失敗しました。` : "");
   } catch (error) {
     analysisStatus.textContent = `分析に失敗しました（${error.message}）。`;
     await refreshNativeAfterError(error);

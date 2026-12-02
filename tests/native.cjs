@@ -71,14 +71,43 @@ async function main() {
     assert.equal(badRequest.error.code, "INVALID_REQUEST");
     const request = body => ({ fields: [field], materials: [{ title: "経験", body }] });
     for (const body of ["invalid model JSON", "unknown reference"]) {
-      const [status, invalid] = await exchange(mockCLI, request(body));
+      const [status, batch, invalid] = await exchange(mockCLI, request(body));
       assert.deepEqual(status, { status: "generating", elapsedSeconds: 0, batch: 1, totalBatches: 1 });
       assert.equal(invalid.error.code, "INVALID_OUTPUT");
+      assert.deepEqual(batch, {
+        status: "batch", batch: 1, totalBatches: 1, failure: { fieldIndices: [field.index], error: invalid.error },
+      });
     }
-    const [status, generated] = await exchange(mockCLI, request("活動の素材"));
+    const [status, result, generated] = await exchange(mockCLI, request("活動の素材"));
     assert.deepEqual(status, { status: "generating", elapsedSeconds: 0, batch: 1, totalBatches: 1 });
+    assert.deepEqual(result, { status: "batch", batch: 1, totalBatches: 1, answers: generated.answers });
     assert.equal(generated.answers[0].fieldIndex, field.index);
     assert.deepEqual(generated.answers[0].materialRefs, ["経験"]);
+    const unicode = await exchange(mockCLI, request("unicode count"));
+    assert.equal(unicode.at(-1).answers[0].text.length, 4);
+    assert.equal(unicode.at(-1).answers[0].charCount, 3);
+    assert.equal(unicode[1].answers[0].charCount, 3);
+    const custom = await exchange(mockCLI, { ...request("custom options"), model: "gpt-6.2-sol", effort: "low" });
+    assert.equal(custom.at(-1).answers.length, 1);
+    const unavailable = await exchange(mockCLI, { ...request("model unavailable"), model: "gpt-6.2-astra" });
+    assert.match(unavailable.at(-1).error.message, /^The 'gpt-6\.2-astra' model is not supported when using Codex with a ChatGPT account\./);
+    for (const options of [{ model: "gpt-6.2-sol & echo ignored" }, { effort: "unknown" }]) {
+      assert.equal((await exchange(mockCLI, { ...request("活動の素材"), ...options }))[0].error.code, "INVALID_REQUEST");
+    }
+
+    const batchFields = Array.from({ length: 70 }, (_, i) => ({ ...field, index: i + 1 }));
+    const messages = await exchange(mockCLI, {
+      fields: batchFields, materials: Array.from({ length: 32 }, (_, i) => ({ title: `素材 ${i + 1}`, body: "batch fixture" })),
+    });
+    assert.deepEqual(messages.slice(0, -1).map(({ status, batch, totalBatches }) => [status, batch, totalBatches]),
+      Array.from({ length: 9 }, (_, i) => [["generating", i + 1, 9], ["batch", i + 1, 9]]).flat());
+    const streamed = messages.filter(({ status }) => status === "batch");
+    assert.deepEqual(streamed[1].failure.fieldIndices, batchFields.slice(8, 16).map(({ index }) => index));
+    assert.match(streamed[1].failure.error.message, /ERROR: network error/);
+    assert.deepEqual(streamed.flatMap(({ answers = [] }) => answers), messages.at(-1).answers);
+    assert.deepEqual(messages.at(-1).answers.map(({ fieldIndex }) => fieldIndex),
+      batchFields.filter(({ index }) => index < 9 || index > 16).map(({ index }) => index));
+    assert.deepEqual(messages.at(-1).failures, [streamed[1].failure]);
 
     // Speed up only the production timers under test, without adding host configuration.
     const timers = join(temp, "timers.cjs");
@@ -105,6 +134,7 @@ sleep 60
     assert.equal(failure.code, "CODEX_TIMEOUT");
     assert.match(failure.message, /600 秒.*stderr: .*stream disconnected before completion/);
     assert.doesNotMatch(failure.message, /PRIVATE_/);
+    assert.equal(timedOut.pop().failure.error.code, "CODEX_TIMEOUT");
     assert.ok(timedOut.every(message => message.status === "generating"));
     assert.equal(timedOut[0].elapsedSeconds, 0);
     assert.ok(timedOut.some(({ elapsedSeconds }) => elapsedSeconds > 0));
@@ -127,7 +157,7 @@ sleep 60
     assert.match(entry.stderrTail, /ERROR: failed to connect/);
     assert.match(entry.stderrTail, /stream disconnected before completion/);
     assert.equal(entry.stdoutTail, "turn.started");
-    console.log("Native framing, structural projection, ping, schema rejection, timeout, heartbeats and redacted logs OK");
+    console.log("Native framing, prompts, overrides, 70-field batch messages, ping, validation, timeout, heartbeats and redacted logs OK");
   } finally {
     await rm(temp, { force: true, recursive: true });
   }

@@ -62,10 +62,13 @@ async function main() {
     const bin = join(profile, "bin");
     await mkdir(bin);
     const env = { ...process.env, XDG_STATE_HOME: join(profile, "state") };
+    const batchGate = join(profile, "batch-gate");
     if (!real) {
       const mock = join(bin, "codex");
       await writeFile(mock, await readFile(join(__dirname, "mock-codex.cjs")), { mode: 0o700 });
       env.PATH = [bin, env.PATH].join(delimiter);
+      env.JP_ES_MOCK_BATCH_GATE = batchGate;
+      await mkdir(batchGate);
     }
     context = await chromium.launchPersistentContext(profile, {
       executablePath: process.env.CHROME_PATH,
@@ -84,6 +87,11 @@ async function main() {
     const panel = await context.newPage();
     await panel.goto(new URL("sidepanel.html", worker.url()).href);
     await panel.getByRole("button", { name: "素材", exact: true }).click();
+    const model = panel.getByLabel("モデル", { exact: true });
+    const effort = panel.getByLabel("推論の強さ（effort）", { exact: true });
+    assert.equal(await model.locator("option:checked").textContent(), "デフォルト");
+    assert.equal(await effort.locator("option:checked").textContent(), "デフォルト");
+    assert.equal(await effort.locator('option[value="low"]').textContent(), "low");
     await panel.locator("#nativeStatus").getByText(fallback).waitFor();
     assert.equal(await panel.locator("#analyzeBtn").isDisabled(), true);
     await registerHost(profile, extensionOrigin);
@@ -184,6 +192,18 @@ async function main() {
       assert.equal(await panel.locator("#fieldList li").count(), cases.at(-1).fields.length);
       console.log("Host unavailable fallback, native ping, generation, and invalid JSON recovery OK");
 
+      await model.selectOption("gpt-6.2-sol");
+      await effort.selectOption("high");
+      await panel.waitForFunction(async () => {
+        const values = await chrome.storage.local.get(["es.codex.model", "es.codex.effort"]);
+        return values["es.codex.model"] === "gpt-6.2-sol" && values["es.codex.effort"] === "high";
+      });
+      await panel.reload();
+      await panel.getByRole("button", { name: "素材", exact: true }).click();
+      await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled);
+      assert.equal(await model.inputValue(), "gpt-6.2-sol");
+      assert.equal(await effort.inputValue(), "high");
+
       const materialBlocks = Array.from({ length: 32 }, (_, i) => `## 素材 ${i + 1}\nbatch fixture`).join("\n\n");
       await panel.locator("#materialFiles").setInputFiles({
         name: "batch.md", mimeType: "text/markdown", buffer: Buffer.from(materialBlocks),
@@ -193,25 +213,54 @@ async function main() {
       await panel.waitForFunction(() => getMaterialBlocks().length === 32);
 
       const batchUrl = `${origin}/batch.html`;
-      await page.route(batchUrl, route => route.fulfill({
-        contentType: "text/html; charset=utf-8",
-        body: Array.from({ length: 17 }, (_, i) => `<label>設問 ${i + 1} <textarea></textarea></label>`).join("\n"),
-      }));
+      await page.route(batchUrl, route => route.fulfill({ path: join(__dirname, "fixtures", "batch.html") }));
       await page.goto(batchUrl);
       await page.bringToFront();
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
-      await panel.locator("#analysisStatus").getByText(/秒経過、2 \/ 3 バッチ/).waitFor();
-      await panel.locator("#analysisStatus").getByText("9 件の回答生成が完了しました。 8 件の生成に失敗しました。").waitFor();
-      assert.deepEqual(await panel.locator("#answerList .answer").evaluateAll(cards => cards.map(card => Number(card.dataset.fieldIndex))),
-        Array.from({ length: 17 }, (_, i) => i + 1));
+      const cards = panel.locator("#answerList .answer");
+      const cardOrder = () => cards.evaluateAll(items => items.map(card => Number(card.dataset.fieldIndex)));
+      const expectedOrder = Array.from({ length: 70 }, (_, i) => i + 1);
+      const first = panel.locator('[data-field-index="1"]');
+      await panel.locator("#analysisStatus").getByText(/秒経過、2 \/ 9 バッチ/).waitFor();
+      assert.deepEqual(await cardOrder(), expectedOrder);
+      assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 8);
+      assert.equal(await panel.locator('#answerList [data-state="pending"]').getByText("回答を待機中…").count(), 62);
+      await panel.bringToFront();
+      await first.getByRole("button", { name: "回答をコピー" }).click();
+      await first.getByText("コピーしました。", { exact: true }).waitFor();
+      assert.equal(await panel.locator("#analyzeBtn").isDisabled(), true);
+      await writeFile(join(batchGate, "release-2"), "");
+
+      await panel.locator("#analysisStatus").getByText(/秒経過、3 \/ 9 バッチ/).waitFor();
+      assert.deepEqual(await cardOrder(), expectedOrder);
+      assert.equal(await panel.locator('#answerList [data-state="failed"]').count(), 8);
+      assert.equal(await panel.locator('#answerList [data-state="pending"]').count(), 54);
+      assert.equal(await first.getByText("コピーしました。", { exact: true }).count(), 1);
       assert.equal(await panel.locator("#answerList").getByText(/回答の生成に失敗しました.*stderr: ERROR: network error/).count(), 8);
+      await writeFile(join(batchGate, "release-3"), "");
+
+      await panel.locator("#analysisStatus").getByText("62 件の回答生成が完了しました。 8 件の生成に失敗しました。").waitFor();
+      assert.deepEqual(await cardOrder(), expectedOrder);
+      assert.equal(await panel.locator('#answerList [data-state="pending"]').count(), 0);
+      assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 62);
       assert.equal(await panel.locator('[data-field-index="8"] .answer-text').textContent(), "回答 8");
-      assert.equal(await panel.locator('[data-field-index="17"] .answer-text').textContent(), "回答 17");
+      assert.equal(await panel.locator('[data-field-index="70"] .answer-text').textContent(), "回答 70");
       const failed = panel.locator('[data-field-index="9"]');
       await failed.getByRole("button", { name: "再生成" }).click();
       await failed.getByText("再生成が完了しました。").waitFor();
       assert.equal(await failed.locator(".answer-text").textContent(), "回答 9");
-      console.log("17 fields in 3 batches, 32 material blocks, partial failure, progress and per-field retry OK");
+      console.log("70 fields in 9 batches, persisted options, early copy, waiting and partial failure states, and per-field retry OK");
+
+      await model.selectOption("gpt-6.2-astra");
+      await effort.selectOption("");
+      await panel.locator("#materialFiles").setInputFiles({
+        name: "unavailable.md", mimeType: "text/markdown", buffer: Buffer.from("model unavailable"),
+      });
+      await panel.getByText("unavailable.md（1 ブロック）").waitFor();
+      await first.getByRole("button", { name: "再生成" }).click();
+      await first.getByText("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.",
+        { exact: false }).waitFor();
+      console.log("Unsupported model diagnostic reached the panel verbatim");
     }
   } finally {
     await context?.close();

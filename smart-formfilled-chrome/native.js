@@ -4,7 +4,7 @@ function nativeError(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
-function callNative(request, { timeout, onStatus }) {
+function callNative(request, { timeout, onStatus, onBatch }) {
   return new Promise((resolve, reject) => {
     let port;
     try {
@@ -41,6 +41,9 @@ function callNative(request, { timeout, onStatus }) {
       if (response?.status === "generating") {
         resetTimeout();
         onStatus?.(response);
+      } else if (response?.status === "batch") {
+        resetTimeout();
+        onBatch?.(response);
       } else if (response?.error && request.type !== "ping") {
         finish(nativeError(response.error.code, response.error.message));
       } else finish(null, response);

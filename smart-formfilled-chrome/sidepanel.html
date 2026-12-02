@@ -36,6 +36,23 @@
       </section>
       <section class="block" aria-labelledby="analysisTitle">
         <h2 class="block-title" id="analysisTitle">フォーム分析</h2>
+        <div class="generation-settings">
+          <label for="codexModel">モデル</label>
+          <select id="codexModel" disabled>
+            <option value="">デフォルト</option>
+            <option value="gpt-6.2-sol">gpt-6.2-sol</option>
+            <option value="gpt-6.2-astra">gpt-6.2-astra</option>
+            <option value="gpt-6.1-sol">gpt-6.1-sol</option>
+          </select>
+          <label for="codexEffort">推論の強さ（effort）</label>
+          <select id="codexEffort" disabled>
+            <option value="">デフォルト</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+          </select>
+        </div>
+        <p id="settingsStatus" class="status" role="status"></p>
         <button type="button" id="analyzeBtn" disabled>フォームを分析</button>
         <button type="button" id="retryNativeBtn" class="secondary hidden">Codex を再検出</button>
         <p id="nativeStatus" class="status" role="status"></p>

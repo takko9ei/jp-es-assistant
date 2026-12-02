@@ -208,6 +208,25 @@ button:disabled {
   display: none;
 }
 
+.generation-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.generation-settings select {
+  width: 100%;
+  color: #111;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 5px;
+  font: inherit;
+}
+
 .field-list li {
   border-top: 1px solid #e2e2e2;
   padding: 8px 0;

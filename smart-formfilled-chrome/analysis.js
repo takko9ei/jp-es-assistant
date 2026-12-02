@@ -5,11 +5,43 @@ const answersSection = document.getElementById("answersSection");
 const answerList = document.getElementById("answerList");
 const retryNativeBtn = document.getElementById("retryNativeBtn");
 const nativeStatus = document.getElementById("nativeStatus");
+const settingsStatus = document.getElementById("settingsStatus");
+const generationSettings = {
+  model: document.getElementById("codexModel"),
+  effort: document.getElementById("codexEffort"),
+};
+const settingKey = name => `es.codex.${name}`;
 const FALLBACK = "未检测到本机 Codex，已切换为剪贴板模式";
 let nativeReady = false;
 let busy = false;
-let fields = [];
+let fieldsByIndex = new Map();
 let answers = new Map();
+
+const settingsReady = loadGenerationSettings();
+
+async function loadGenerationSettings() {
+  const settings = Object.entries(generationSettings);
+  let stored = {};
+  try {
+    stored = await chrome.storage.local.get(settings.map(([name]) => settingKey(name)));
+  } catch (error) {
+    settingsStatus.textContent = `設定を読み込めませんでした（${error.message}）。`;
+  }
+  for (const [name, select] of settings) {
+    const key = settingKey(name);
+    const value = stored[key];
+    if ([...select.options].some(option => option.value === value)) select.value = value;
+    select.disabled = false;
+    select.addEventListener("change", async () => {
+      try {
+        await chrome.storage.local.set({ [key]: select.value });
+        settingsStatus.textContent = "";
+      } catch (error) {
+        settingsStatus.textContent = `設定を保存できませんでした（${error.message}）。`;
+      }
+    });
+  }
+}
 
 function fieldQuestion(field) {
   return field.question || field.placeholder || field.name || field.id || "設問文を取得できませんでした";
@@ -65,6 +97,17 @@ function createAnswerCard(field, answer) {
   const limit = document.createElement("p");
   limit.className = "field-meta";
   limit.textContent = `文字数条件 ${formatLength(field)}`;
+  card.append(title, limit);
+
+  if (!answer) {
+    card.dataset.state = "pending";
+    const waiting = document.createElement("p");
+    waiting.className = "status";
+    waiting.textContent = "回答を待機中…";
+    card.append(waiting);
+    return card;
+  }
+  card.dataset.state = answer.failed ? "failed" : "ready";
 
   const count = document.createElement("p");
   const actual = [...answer.text].length;
@@ -80,7 +123,7 @@ function createAnswerCard(field, answer) {
   const body = document.createElement("p");
   body.className = "answer-text";
   body.textContent = answer.text || "回答なし";
-  card.append(title, limit, count, body);
+  card.append(count, body);
   if (answer.materialRefs.length) {
     const refs = document.createElement("p");
     refs.className = "field-meta";
@@ -116,12 +159,26 @@ function createAnswerCard(field, answer) {
 }
 
 function renderAnswers() {
-  answerList.replaceChildren();
-  for (const field of fields) {
-    const answer = answers.get(field.index);
-    if (answer) answerList.append(createAnswerCard(field, answer));
+  const cards = document.createDocumentFragment();
+  for (const field of fieldsByIndex.values()) cards.append(createAnswerCard(field));
+  answerList.replaceChildren(cards);
+  answersSection.classList.toggle("hidden", !fieldsByIndex.size);
+}
+
+function showGenerated(generated) {
+  for (const answer of generated) {
+    const field = fieldsByIndex.get(answer.fieldIndex);
+    if (!field || answers.has(field.index)) continue;
+    answers.set(field.index, answer);
+    answerList.querySelector(`[data-field-index="${field.index}"]`).replaceWith(createAnswerCard(field, answer));
   }
-  answersSection.classList.toggle("hidden", !answers.size);
+}
+
+function showFailure({ fieldIndices, error }) {
+  showGenerated(fieldIndices.map(fieldIndex => ({
+    fieldIndex, text: "", charCount: 0, materialRefs: [], failed: true,
+    note: `回答の生成に失敗しました（${error.message}）`,
+  })));
 }
 
 function updateAnalysisButtons() {
@@ -148,14 +205,20 @@ async function checkNative() {
   updateAnalysisButtons();
 }
 
-async function generateAnswers(targetFields, materialBlocks, status = analysisStatus) {
+async function generateAnswers(targetFields, materialBlocks, { status = analysisStatus, onBatch } = {}) {
   status.textContent = "Codex の起動を待機中…";
-  const reply = await callNative({ fields: targetFields, materials: materialBlocks }, {
+  await settingsReady;
+  const request = { fields: targetFields, materials: materialBlocks };
+  for (const [name, select] of Object.entries(generationSettings)) {
+    if (select.value) request[name] = select.value;
+  }
+  const reply = await callNative(request, {
     timeout: 610_000,
     onStatus: ({ elapsedSeconds = 0, batch = 1, totalBatches = 1 }) => {
       const progress = totalBatches > 1 ? `、${batch} / ${totalBatches} バッチ` : "";
       status.textContent = `Codex で回答を生成中…（${elapsedSeconds} 秒経過${progress}）`;
     },
+    onBatch,
   });
   if (!Array.isArray(reply?.answers)) throw new Error("Codex から有効な回答が届きませんでした。");
   return reply;
@@ -175,7 +238,7 @@ async function regenerateAnswer(field, card, status) {
   busy = true;
   updateAnalysisButtons();
   try {
-    const { answers: [answer] } = await generateAnswers([field], source, status);
+    const { answers: [answer] } = await generateAnswers([field], source, { status });
     answers.set(field.index, answer);
     const replacement = createAnswerCard(field, answer);
     replacement.querySelector(".status").textContent = "再生成が完了しました。";
@@ -193,6 +256,7 @@ analyzeBtn.addEventListener("click", async () => {
   if (busy || !nativeReady) return;
   busy = true;
   updateAnalysisButtons();
+  let fields;
   try {
     await materialsReady;
     const source = getMaterialBlocks();
@@ -202,6 +266,7 @@ analyzeBtn.addEventListener("click", async () => {
     }
     analysisStatus.textContent = "入力欄を抽出中…";
     fields = await extractActiveFields();
+    fieldsByIndex = new Map(fields.map(field => [field.index, field]));
     answers = new Map();
     renderFields(fields);
     renderAnswers();
@@ -209,22 +274,19 @@ analyzeBtn.addEventListener("click", async () => {
       analysisStatus.textContent = "入力欄が見つかりませんでした。";
       return;
     }
-    const { answers: generated, failures = [] } = await generateAnswers(fields, source);
-    answers = new Map(generated.map(answer => [answer.fieldIndex, answer]));
-    let failedCount = 0;
-    for (const { fieldIndices, error } of failures) {
-      for (const fieldIndex of fieldIndices) {
-        answers.set(fieldIndex, {
-          fieldIndex, text: "", charCount: 0, materialRefs: [],
-          note: `回答の生成に失敗しました（${error.message}）`,
-        });
-        failedCount++;
-      }
-    }
-    renderAnswers();
+    const { answers: generated, failures = [] } = await generateAnswers(fields, source, {
+      onBatch: result => {
+        if (result.failure) showFailure(result.failure);
+        else showGenerated(result.answers);
+      },
+    });
+    showGenerated(generated);
+    failures.forEach(showFailure);
+    const failedCount = failures.reduce((count, failure) => count + failure.fieldIndices.length, 0);
     analysisStatus.textContent = `${generated.length} 件の回答生成が完了しました。` +
       (failedCount ? ` ${failedCount} 件の生成に失敗しました。` : "");
   } catch (error) {
+    if (fields) showFailure({ fieldIndices: fields.map(field => field.index), error });
     analysisStatus.textContent = `分析に失敗しました（${error.message}）。`;
     await refreshNativeAfterError(error);
   } finally {

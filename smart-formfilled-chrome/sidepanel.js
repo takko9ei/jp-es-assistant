@@ -264,76 +264,12 @@ function autoGenerateFields() {
   }
 }
 
-async function insertToCurrentTab(value) {
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true
-  });
-
-  if (!tab || !tab.id) {
-    alert("現在のページを取得できません。");
-    return;
-  }
-
-  const results = await chrome.scripting.executeScript({
-    target: {
-      tabId: tab.id,
-      allFrames: true
-    },
-    func: (insertValue) => {
-      function isEditable(el) {
-        if (!el) return false;
-
-        if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
-          const type = (el.type || "").toLowerCase();
-          return !["hidden", "button", "submit", "reset", "file", "checkbox", "radio"].includes(type)
-            && !el.disabled
-            && !el.readOnly;
-        }
-
-        return el.isContentEditable;
-      }
-
-      const el = window.__JP_ES_CURRENT_FIELD__ || document.activeElement;
-
-      if (!isEditable(el)) {
-        return false;
-      }
-
-      el.focus();
-
-      if (el.isContentEditable) {
-        document.execCommand("insertText", false, insertValue);
-      } else {
-        const start = window.__JP_ES_CURSOR_START__ ?? el.value.length;
-        const end = window.__JP_ES_CURSOR_END__ ?? el.value.length;
-
-        el.value = el.value.slice(0, start) + insertValue + el.value.slice(end);
-
-        const newPos = start + insertValue.length;
-        el.setSelectionRange(newPos, newPos);
-
-        window.__JP_ES_CURSOR_START__ = newPos;
-        window.__JP_ES_CURSOR_END__ = newPos;
-      }
-
-      el.dispatchEvent(new InputEvent("input", {
-        bubbles: true,
-        inputType: "insertText",
-        data: insertValue
-      }));
-
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-
-      return true;
-    },
-    args: [String(value)]
-  });
-
-  const success = results.some(r => r.result === true);
-
-  if (!success) {
-    alert("先に左側ページの入力欄をクリックしてください。");
+async function copyText(value, status = document.getElementById("copyStatus")) {
+  try {
+    await navigator.clipboard.writeText(String(value));
+    status.textContent = "コピーしました。";
+  } catch {
+    status.textContent = "コピーできませんでした。表示されている本文を選択してコピーしてください。";
   }
 }
 
@@ -347,7 +283,7 @@ function createInsertButton(label, value) {
   `;
 
   btn.addEventListener("click", () => {
-    insertToCurrentTab(value);
+    copyText(value);
   });
 
   return btn;
@@ -472,8 +408,9 @@ document.querySelectorAll(".tab").forEach((tab) => {
 
     const target = tab.dataset.tab;
 
-    document.getElementById("insertView").classList.toggle("hidden", target !== "insert");
-    document.getElementById("editView").classList.toggle("hidden", target !== "edit");
+    document.querySelectorAll(".view").forEach((view) => {
+      view.classList.toggle("hidden", view.id !== `${target}View`);
+    });
   });
 });
 

@@ -51,7 +51,7 @@ button:hover {
 
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -161,4 +161,40 @@ textarea {
   border: 1px dashed #ccc;
   border-radius: 12px;
   background: #fff;
+}
+
+.status {
+  color: #525252;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.status:empty {
+  display: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.secondary {
+  background: #fff;
+  color: #222;
+  border: 1px solid #ccc;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.material-preview {
+  font: inherit;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow: auto;
 }

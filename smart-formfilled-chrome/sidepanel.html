@@ -16,15 +16,34 @@
     </header>
 
     <div class="tabs">
-      <button class="tab active" data-tab="insert">挿入</button>
+      <button class="tab active" data-tab="insert">コピー</button>
+      <button class="tab" data-tab="materials">素材</button>
       <button class="tab" data-tab="edit">資料編集</button>
     </div>
 
-    <main id="insertView"></main>
+    <p id="copyStatus" class="status" role="status"></p>
+    <main id="insertView" class="view"></main>
 
-    <main id="editView" class="hidden"></main>
+    <main id="editView" class="view hidden"></main>
+
+    <main id="materialsView" class="view hidden">
+      <section class="block" aria-labelledby="materialsTitle">
+        <h2 class="block-title" id="materialsTitle">素材</h2>
+        <label for="materialFiles">Markdown ファイルを取り込む</label>
+        <input type="file" id="materialFiles" accept=".md,text/markdown" multiple disabled />
+        <p id="materialStatus" class="status" role="status"></p>
+        <div id="materialList"></div>
+      </section>
+      <section class="block" aria-labelledby="analysisTitle">
+        <h2 class="block-title" id="analysisTitle">フォーム分析</h2>
+        <button type="button" id="analyzeBtn">フォームを分析</button>
+        <p id="analysisStatus" class="status" role="status"></p>
+      </section>
+    </main>
   </div>
 
   <script src="sidepanel.js"></script>
+  <script src="materials.js"></script>
+  <script src="analysis.js"></script>
 </body>
 </html>

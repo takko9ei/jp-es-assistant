@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answers"],
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fieldIndex", "text", "charCount", "materialRefs", "note"],
+        "properties": {
+          "fieldIndex": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string" },
+          "charCount": { "type": "integer", "minimum": 0 },
+          "materialRefs": { "type": "array", "items": { "type": "string" } },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

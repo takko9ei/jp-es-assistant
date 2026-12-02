@@ -1,6 +1,13 @@
 const analyzeBtn = document.getElementById("analyzeBtn");
 const analysisStatus = document.getElementById("analysisStatus");
 const fieldList = document.getElementById("fieldList");
+const retryNativeBtn = document.getElementById("retryNativeBtn");
+const nativeStatus = document.getElementById("nativeStatus");
+const FALLBACK = "未检测到本机 Codex，已切换为剪贴板模式";
+let nativeReady = false;
+let busy = false;
+let fields = [];
+let answers = new Map();
 
 function fieldQuestion(field) {
   return field.question || field.placeholder || field.name || field.id || "設問文を取得できませんでした";
@@ -46,21 +53,66 @@ async function extractActiveFields() {
   return injection.result;
 }
 
+function updateAnalysisButtons() {
+  analyzeBtn.disabled = busy || !nativeReady;
+  retryNativeBtn.disabled = busy;
+}
+
+async function checkNative() {
+  nativeReady = false;
+  retryNativeBtn.classList.add("hidden");
+  nativeStatus.textContent = "本機 Codex を確認中…";
+  updateAnalysisButtons();
+  try {
+    const reply = await callNative({ type: "ping" }, { timeout: 8_000 });
+    nativeReady = reply?.codexAvailable === true;
+  } catch {
+    nativeReady = false;
+  }
+  nativeStatus.textContent = nativeReady ? "" : FALLBACK;
+  retryNativeBtn.classList.toggle("hidden", nativeReady);
+  updateAnalysisButtons();
+}
+
+async function generateAnswers(targetFields, materialBlocks) {
+  analysisStatus.textContent = "Codex の起動を待機中…";
+  const reply = await callNative({ fields: targetFields, materials: materialBlocks }, {
+    timeout: 190_000,
+    onStatus: () => { analysisStatus.textContent = "Codex で回答を生成中…"; },
+  });
+  if (!Array.isArray(reply?.answers)) throw new Error("Codex から有効な回答が届きませんでした。");
+  return reply.answers;
+}
+
 analyzeBtn.addEventListener("click", async () => {
-  analyzeBtn.disabled = true;
+  if (busy || !nativeReady) return;
+  busy = true;
+  updateAnalysisButtons();
   try {
     await materialsReady;
-    if (!getMaterialBlocks().length) {
+    const source = getMaterialBlocks();
+    if (!source.length) {
       analysisStatus.textContent = EMPTY_MATERIALS;
       return;
     }
     analysisStatus.textContent = "入力欄を抽出中…";
-    const fields = await extractActiveFields();
+    fields = await extractActiveFields();
+    answers = new Map();
     renderFields(fields);
-    analysisStatus.textContent = fields.length ? `${fields.length} 件の入力欄を抽出しました。` : "入力欄が見つかりませんでした。";
+    if (!fields.length) {
+      analysisStatus.textContent = "入力欄が見つかりませんでした。";
+      return;
+    }
+    const generated = await generateAnswers(fields, source);
+    answers = new Map(generated.map(answer => [answer.fieldIndex, answer]));
+    analysisStatus.textContent = `${answers.size} 件の回答生成が完了しました。`;
   } catch (error) {
-    analysisStatus.textContent = `入力欄を抽出できませんでした（${error.message}）。`;
+    analysisStatus.textContent = `分析に失敗しました（${error.message}）。`;
   } finally {
-    analyzeBtn.disabled = false;
+    busy = false;
+    updateAnalysisButtons();
   }
 });
+
+retryNativeBtn.addEventListener("click", checkNative);
+checkNative();

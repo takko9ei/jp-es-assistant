@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="UTF-8">
+<title>応募フォーム（設問が別要素）</title>
+<h1>応募書類</h1>
+<form>
+  <div>
+    <h2>チームで工夫したことを教えてください。</h2>
+    <p>２００～４００文字</p>
+    <textarea name="team" placeholder="工夫した点"></textarea>
+  </div>
+  <div>
+    <p>資格の取得時期を教えてください。</p>
+    <textarea id="credentials"></textarea>
+    <small>80文字未満</small>
+  </div>
+  <div>
+    <label>参加した活動（50字以上、100字以下）
+      <input name="activity" maxlength="90">
+    </label>
+  </div>
+  <div style="display:none"><textarea>PRIVATE_HIDDEN</textarea></div>
+</form>
+</html>

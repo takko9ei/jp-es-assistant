@@ -4,6 +4,7 @@
   "version": "1.0.1",
   "description": "日本就活・Entry Sheet 填写辅助工具",
   "permissions": ["storage", "activeTab", "scripting", "sidePanel", "clipboardWrite"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "action": {
     "default_title": "JP ES Assistant"
   },

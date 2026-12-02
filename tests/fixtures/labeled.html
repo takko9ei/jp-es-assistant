@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="UTF-8">
+<title>応募フォーム（ラベル付き）</title>
+<h1>新卒エントリー</h1>
+<form>
+  <div>
+    <label for="name">氏名</label>
+    <input id="name" name="applicant" maxlength="40" placeholder="姓 名" value="PRIVATE_NAME">
+  </div>
+  <div>
+    <label for="self-pr">あなたの強みを、具体的な経験に基づいて教えてください。（４００字以内）</label>
+    <textarea id="self-pr" name="strength" maxlength="400">PRIVATE_STRENGTH</textarea>
+  </div>
+  <div>
+    <p id="research-title">研究概要を教えてください。</p>
+    <textarea id="research" aria-labelledby="research-title" aria-describedby="research-limit"></textarea>
+    <small id="research-limit">200〜300字</small>
+  </div>
+  <div>
+    <select id="location" aria-label="希望勤務地">
+      <option selected>PRIVATE_SELECTED_VALUE</option>
+    </select>
+  </div>
+  <input type="hidden" value="PRIVATE_TOKEN">
+  <input value="PRIVATE_DISABLED" disabled>
+  <input value="PRIVATE_READONLY" readonly>
+  <input type="password" value="PRIVATE_PASSWORD">
+  <input type="submit" value="提出">
+</form>
+</html>

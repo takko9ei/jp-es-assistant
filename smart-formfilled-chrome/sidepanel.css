@@ -198,3 +198,23 @@ button:disabled {
   max-height: 18rem;
   overflow: auto;
 }
+
+.field-list {
+  padding-inline-start: 22px;
+  overflow-wrap: anywhere;
+}
+
+.field-list:empty {
+  display: none;
+}
+
+.field-list li {
+  border-top: 1px solid #e2e2e2;
+  padding: 8px 0;
+}
+
+.field-meta {
+  margin: 4px 0 0;
+  color: #525252;
+  font-size: 12px;
+}

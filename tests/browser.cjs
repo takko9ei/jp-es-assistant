@@ -9,6 +9,7 @@ const origin = "http://fixture.jp-es.test";
 const real = process.argv.includes("--codex");
 const fallback = "未检测到本机 Codex，已切换为剪贴板模式";
 const hostName = "com.jp_es_assistant.codex";
+const extensionId = "kbjamkkcihacdimbicccmbnjjcdlaihk";
 const fixtures = [
   {
     file: "labeled",
@@ -72,12 +73,15 @@ async function main() {
       args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
     });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+    const extensionOrigin = `chrome-extension://${extensionId}/`;
+    assert.equal(worker.url(), new URL("background.js", extensionOrigin).href);
+    console.log(`扩展 ID：${extensionId}`);
     const panel = await context.newPage();
     await panel.goto(new URL("sidepanel.html", worker.url()).href);
     await panel.getByRole("button", { name: "素材", exact: true }).click();
     await panel.locator("#nativeStatus").getByText(fallback).waitFor();
     assert.equal(await panel.locator("#analyzeBtn").isDisabled(), true);
-    await registerHost(profile, new URL(worker.url()).href.replace(/background\.js$/, ""));
+    await registerHost(profile, extensionOrigin);
     await panel.locator("#retryNativeBtn").click();
     await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled);
     await panel.locator("#analyzeBtn").click();

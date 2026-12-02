@@ -20,16 +20,17 @@
    ```
 
 2. Chrome の `chrome://extensions/` でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」から `smart-formfilled-chrome/` を選びます。
-3. 拡張機能の詳細に表示される 32 文字の ID を控えます。
+
+拡張機能 ID は `kbjamkkcihacdimbicccmbnjjcdlaihk` に固定されています。
 
 ## Native Messaging Host をインストール
 
-回答生成には、**Chrome を使う同じコンピューター**に Node.js 22 以降と最近の Codex CLI が必要です。端末で `codex --version` が成功することを確認し、`codex login` で自分の ChatGPT アカウントにログインします。以下のコマンドはクローン先で実行し、例の ID は実際の拡張機能 ID に置き換えます。
+回答生成には、**Chrome を使う同じコンピューター**に Node.js 22 以降と最近の Codex CLI が必要です。端末で `codex --version` が成功することを確認し、`codex login` で自分の ChatGPT アカウントにログインします。以下のコマンドをクローン先で実行します。
 
 ### macOS
 
 ```bash
-./native-host/install-macos.sh abcdefghijklmnopabcdefghijklmnop
+./native-host/install-macos.sh
 ```
 
 スクリプトは現在の端末の Node.js と `PATH` をランチャーに記録し、Host マニフェストを `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/` に登録します。
@@ -37,12 +38,12 @@
 ### Windows
 
 ```powershell
-.\native-host\install-windows.ps1 -ExtensionId abcdefghijklmnopabcdefghijklmnop
+.\native-host\install-windows.ps1
 ```
 
 コマンドは PowerShell で実行します。スクリプトは `%LOCALAPPDATA%\JP ES Assistant\NativeMessagingHosts\` に Host をインストールし、`HKCU\Software\Google\Chrome\NativeMessagingHosts` に登録します。Node.js と Codex CLI は Chrome からも見えるユーザーまたはシステムの `PATH` に入れてください。`PATH` を変更した直後は Chrome を完全に終了してから開き直します。
 
-拡張機能 ID や Host を更新した場合はインストールコマンドを再実行し、サイドパネルを開き直すか「Codex を再検出」を押します。macOS では Node.js の場所や `PATH` を変更した場合も再実行します。Host は指定した拡張機能 ID からの接続を受け付けます。 [Chrome の Native Messaging 仕様](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
+Host は既定で固定 ID からの接続を受け付けます。別の ID を使う場合は、macOS では位置引数、Windows では `-ExtensionId` で指定できます。Host の更新後はインストールコマンドを再実行し、サイドパネルを開き直すか「Codex を再検出」を押します。macOS では Node.js の場所や `PATH` を変更した場合も再実行します。 [Chrome の Native Messaging 仕様](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
 
 ## 3 層の構成とデータの扱い
 

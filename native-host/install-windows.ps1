@@ -1,7 +1,7 @@
 param(
-  [Parameter(Mandatory = $true)]
+  [Parameter()]
   [ValidatePattern('^[a-p]{32}$')]
-  [string]$ExtensionId
+  [string]$ExtensionId = 'kbjamkkcihacdimbicccmbnjjcdlaihk'
 )
 
 $ErrorActionPreference = 'Stop'

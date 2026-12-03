@@ -1,8 +1,10 @@
-# JP ES Form Assistant 2.0.4
+# JP ES Form Assistant 2.0.5
 
 [日本語](README.md) | **English** | [简体中文](README.zh-CN.md)
 
 A Chrome extension that drafts answers for Japanese job-hunting entry sheets (ES) from your own Markdown materials. Registered personal details — name, phone, address, education, qualifications — can also be copied from the side panel.
+
+**v2.0.5** Form analysis skips character counters when looking for questions, checks nearby headings, and extracts limits from counters.
 
 ## How to use
 
@@ -161,6 +163,7 @@ export NODE_PATH="$test_dir/node_modules"
 export CHROME_PATH=/path/to/chrome
 
 node tests/native.cjs
+node tests/extraction.cjs
 node tests/browser.cjs
 # With a signed-in Codex, verify against the real CLI
 node tests/browser.cjs --codex

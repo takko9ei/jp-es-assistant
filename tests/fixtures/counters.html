@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>文字数カウンターのテスト</title>
+<form>
+  <section>
+    <header><h3>印象に残った授業を教えてください。</h3></header>
+    <div contenteditable><h3>編集欄の見出し</h3></div>
+    <div><div><div><div>
+      <p>現在の文字数：<span>０</span>／１００字</p>
+      <textarea id="class"></textarea>
+    </div></div></div></div>
+  </section>
+
+  <dl>
+    <dt>練習方法を説明してください。</dt>
+    <dd>
+      <p>入力文字数 0 / 400</p>
+      <textarea id="practice"></textarea>
+      <small>450文字以内</small>
+    </dd>
+  </dl>
+
+  <table>
+    <tr>
+      <th>最近読んだ本を紹介してください。</th>
+      <td><p>0/400字</p><textarea id="book"></textarea></td>
+    </tr>
+  </table>
+
+  <section>
+    <h2>応募のきっかけ</h2>
+    <div>
+      <p>最初に興味を持った点を教えてください。</p>
+      <p>文字数：12/500文字</p>
+      <textarea id="interest"></textarea>
+    </div>
+  </section>
+
+  <section>
+    <h2>任意記入欄</h2>
+    <div><p>（80字以内）</p><textarea id="optional"></textarea></div>
+  </section>
+
+  <section>
+    <h2>趣味</h2>
+    <label for="club">所属していたクラブを教えてください。</label>
+    <div><p>0/50字</p><textarea id="club"></textarea></div>
+  </section>
+
+  <fieldset>
+    <legend>希望する活動を記入してください。</legend>
+    <hr>
+    <p>0/60字</p>
+    <textarea id="activity"></textarea>
+  </fieldset>
+
+  <section>
+    <h2>連絡情報</h2>
+    <p>0/70字</p>
+    <textarea id="contact" aria-labelledby="contact-prompt" aria-label="別のラベル"></textarea>
+    <span id="contact-prompt" hidden>連絡先を入力してください。</span>
+  </section>
+
+  <section>
+    <h2>この欄の見出し</h2>
+    <p>0/90字</p>
+    <textarea id="notes" aria-label="補足事項を記入してください。"></textarea>
+  </section>
+
+  <section>
+    <hr>
+    <p>0/120字</p>
+    <textarea id="message" aria-describedby="message-prompt"></textarea>
+    <h2>次の項目</h2>
+    <span id="message-prompt" hidden>担当者への伝言を記入してください。</span>
+  </section>
+
+  <section>
+    <p>4/10字の見出しをどう改善しますか。</p>
+    <textarea id="fraction"></textarea>
+  </section>
+
+  <section>
+    <p>4/10</p>
+    <textarea id="unitless-fraction"></textarea>
+  </section>
+
+  <section>
+    <hr>
+    <textarea id="no-question"></textarea>
+    <p>文字数の上限：150字</p>
+    <h2>この欄より後の見出し</h2>
+  </section>
+</form>
+</html>

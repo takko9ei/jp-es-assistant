@@ -1,8 +1,10 @@
-# JP ES Form Assistant 2.0.4
+# JP ES Form Assistant 2.0.5
 
 **日本語** | [English](README.en.md) | [简体中文](README.zh-CN.md)
 
 日本の就職活動で使うエントリーシート（ES）の回答案を、手元の Markdown 素材から作る Chrome 拡張機能です。氏名・電話番号・住所・学歴・資格など、登録済みの個人資料もサイドパネルからコピーできます。
+
+**v2.0.5** 文字数カウンターを除外して見出しから設問を取得し、カウンターから文字数の上限を読み取れるようにしました。
 
 ## 使い方
 
@@ -161,6 +163,7 @@ export NODE_PATH="$test_dir/node_modules"
 export CHROME_PATH=/path/to/chrome
 
 node tests/native.cjs
+node tests/extraction.cjs
 node tests/browser.cjs
 # Codex でログイン済みの場合に実際の CLI を使って検証
 node tests/browser.cjs --codex

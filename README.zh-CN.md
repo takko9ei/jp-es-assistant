@@ -1,8 +1,10 @@
-# JP ES Form Assistant 2.0.4
+# JP ES Form Assistant 2.0.5
 
 [日本語](README.md) | [English](README.en.md) | **简体中文**
 
 一个 Chrome 扩展：用你自己准备的 Markdown 素材，为日本求职的エントリーシート（ES）生成每个栏位的回答案。姓名、电话、住所、学历、资格等登记好的个人资料，也可以从侧边栏一键复制。
+
+**v2.0.5** 分析表单时会跳过字数计数器，从附近标题提取题目，并从计数器读取字数上限。
 
 ## 使用方法
 
@@ -161,6 +163,7 @@ export NODE_PATH="$test_dir/node_modules"
 export CHROME_PATH=/path/to/chrome
 
 node tests/native.cjs
+node tests/extraction.cjs
 node tests/browser.cjs
 # 已登录 Codex 时，用真实 CLI 验证
 node tests/browser.cjs --codex

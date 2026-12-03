@@ -1,5 +1,7 @@
 # JP ES Form Assistant 2.0.4
 
+**日本語** | [English](README.en.md) | [简体中文](README.zh-CN.md)
+
 日本の就職活動で使うエントリーシート（ES）の回答案を、手元の Markdown 素材から作る Chrome 拡張機能です。氏名・電話番号・住所・学歴・資格など、登録済みの個人資料もサイドパネルからコピーできます。
 
 ## 使い方
@@ -25,9 +27,90 @@
 
 ローカルの `file://` ページで「フォームを分析」を使う前に、`chrome://extensions/` でこの拡張機能の「詳細」を開き、「ファイルの URL へのアクセスを許可する」をオンにしてください。`https://` の本番 ES サイトでは、この設定は不要です。
 
+## 事前準備：Node.js と Codex CLI
+
+回答案の生成は、**Chrome を使う同じコンピューター**上で、あなたの Codex CLI を使って行います。拡張機能だけでも個人資料のコピーと素材のプレビューは使えますが、「フォームを分析」で回答を生成するには、次の 2 つを先にインストールしてください。どちらも無料で、所要時間は合わせて 10 分ほどです。
+
+### 1. Node.js 22 以降
+
+Native Messaging Host（後述）の実行に必要です。
+
+#### macOS
+
+どちらか一方の方法でインストールします。
+
+- **公式インストーラー**：[nodejs.org](https://nodejs.org/) から LTS 版の `.pkg` をダウンロードして実行します。
+- **Homebrew**：
+
+  ```bash
+  brew install node@22
+  ```
+
+#### Windows
+
+どちらか一方の方法でインストールします。
+
+- **公式インストーラー**：[nodejs.org](https://nodejs.org/) から LTS 版の `.msi` をダウンロードして実行します（`PATH` への追加は既定で有効です）。
+- **winget**（PowerShell またはコマンドプロンプト）：
+
+  ```powershell
+  winget install OpenJS.NodeJS.LTS
+  ```
+
+#### 確認
+
+インストール後に**新しい**ターミナル（macOS は「ターミナル」、Windows は PowerShell）を開いて、次を実行します。
+
+```bash
+node --version
+```
+
+`v22` 以降が表示されれば成功です。古いターミナルを開いたままでは `PATH` が反映されず「コマンドが見つからない」と表示されることがあります。その場合はターミナルを開き直してください。
+
+### 2. Codex CLI
+
+回答の生成エンジンです。利用には ChatGPT アカウントでのログインが必要です（Codex は ChatGPT の有料・無料プランの範囲で動作し、利用量はアカウントの Codex 利用枠を消費します）。
+
+#### インストール
+
+Node.js を入れたあと、ターミナルで実行します。
+
+```bash
+npm install -g @openai/codex
+```
+
+macOS では Homebrew でもインストールできます。
+
+```bash
+brew install --cask codex
+```
+
+#### 確認とログイン
+
+```bash
+codex --version
+codex login
+```
+
+`codex login` を実行するとブラウザが開くので、自分の ChatGPT アカウントでサインインします。ブラウザが開けない環境（リモートマシンなど）では、デバイスコード方式も使えます。
+
+```bash
+codex login --device-auth
+```
+
+表示された URL（`https://auth.openai.com/codex/device`）を手元のブラウザで開き、ログインしてワンタイムコードを入力します。
+
+ログイン状態は次で確認できます。
+
+```bash
+codex login status
+```
+
+ログイン情報は `~/.codex/auth.json` に保存され、CLI を再インストールしても消えません。ただし、ChatGPT 側で「すべてのデバイスからログアウト」を行うとこのログインも失効します。その場合は `codex login` を再実行してください。
+
 ## Native Messaging Host をインストール
 
-回答生成には、**Chrome を使う同じコンピューター**に Node.js 22 以降と最近の Codex CLI が必要です。端末で `codex --version` が成功することを確認し、`codex login` で自分の ChatGPT アカウントにログインします。以下のコマンドをクローン先で実行します。
+事前準備が済んだら、クローン先で Host の登録スクリプトを実行します。
 
 ### macOS
 

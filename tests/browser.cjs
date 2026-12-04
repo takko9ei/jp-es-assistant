@@ -63,11 +63,13 @@ async function main() {
     await mkdir(bin);
     const env = { ...process.env, XDG_STATE_HOME: join(profile, "state") };
     const batchGate = join(profile, "batch-gate");
+    const loginGate = join(profile, "codex-logged-out");
     if (!real) {
       const mock = join(bin, "codex");
       await writeFile(mock, await readFile(join(__dirname, "mock-codex.cjs")), { mode: 0o700 });
       env.PATH = [bin, env.PATH].join(delimiter);
       env.JP_ES_MOCK_BATCH_GATE = batchGate;
+      env.JP_ES_MOCK_LOGGED_OUT_FILE = loginGate;
       await mkdir(batchGate);
     }
     context = await chromium.launchPersistentContext(profile, {
@@ -95,7 +97,16 @@ async function main() {
     await panel.locator("#nativeStatus").getByText(fallback).waitFor();
     assert.equal(await panel.locator("#analyzeBtn").isDisabled(), true);
     await registerHost(profile, extensionOrigin);
+    if (!real) await writeFile(loginGate, "");
     await panel.locator("#retryNativeBtn").click();
+    if (!real) {
+      await panel.locator("#nativeStatus").getByText(
+        "Codex CLI は未ログインです。ターミナルで `codex login` を実行してください。", { exact: true },
+      ).waitFor();
+      assert.equal(await panel.locator("#analyzeBtn").isDisabled(), true);
+      await rm(loginGate);
+      await panel.locator("#retryNativeBtn").click();
+    }
     await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled);
     await panel.locator("#analyzeBtn").click();
     assert.equal(await panel.locator("#analysisStatus").textContent(), "先に Markdown 素材を取り込んでください。");
@@ -261,6 +272,50 @@ async function main() {
       await first.getByText("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.",
         { exact: false }).waitFor();
       console.log("Unsupported model diagnostic reached the panel verbatim");
+
+      await panel.evaluate(() => chrome.storage.local.remove(["batch.md", "unavailable.md"].map(name => MATERIAL_PREFIX + name)));
+      const summaryUrl = count => `${origin}/summary-${count}.html`;
+      const openFields = async count => {
+        const inputs = Array.from({ length: count }, (_, i) => `<label>設問 ${i + 1}<textarea></textarea></label>`).join("");
+        await page.route(summaryUrl(count), route => route.fulfill({ contentType: "text/html", body: inputs }));
+        await page.goto(summaryUrl(count));
+        await page.bringToFront();
+      };
+      const summaryFile = body => panel.locator("#materialFiles").setInputFiles({
+        name: "summary.md", mimeType: "text/markdown", buffer: Buffer.from(body),
+      });
+      await summaryFile("large answers");
+      await panel.waitForFunction(() => getMaterialBlocks().some(({ body }) => body === "large answers"));
+      await openFields(24);
+      await panel.locator("#analyzeBtn").evaluate(button => button.click());
+      await panel.locator("#analysisStatus").getByText("24 件の回答生成が完了しました。", { exact: true }).waitFor();
+      assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 24);
+      assert.equal(await panel.locator('[data-field-index="24"] .answer-text').textContent(), "文".repeat(18_000));
+
+      await summaryFile("partial answer: refs title");
+      await panel.waitForFunction(() => getMaterialBlocks().some(({ body }) => body === "partial answer: refs title"));
+      await openFields(3);
+      await panel.locator("#analyzeBtn").evaluate(button => button.click());
+      await panel.locator("#analysisStatus").getByText("2 件の回答生成が完了しました。 1 件の生成に失敗しました。").waitFor();
+      assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 2);
+      assert.equal(await panel.locator('#answerList [data-state="failed"]').count(), 1);
+      assert.equal(await panel.locator('[data-field-index="2"]').getAttribute("data-state"), "failed");
+
+      await panel.evaluate(() => {
+        const original = callNative;
+        callNative = async ({ fields }) => {
+          callNative = original;
+          return {
+            answers: fields.map(({ index }) => ({
+              fieldIndex: index, text: "旧 Host の回答", charCount: 10, materialRefs: [], note: "",
+            })),
+          };
+        };
+      });
+      await panel.locator("#analyzeBtn").evaluate(button => button.click());
+      await panel.locator("#analysisStatus").getByText("3 件の回答生成が完了しました。", { exact: true }).waitFor();
+      assert.deepEqual(await panel.locator("#answerList .answer-text").allTextContents(), Array(3).fill("旧 Host の回答"));
+      console.log("Login retry, 24 large streamed answers, partial batch recovery and legacy final replies OK");
     }
   } finally {
     await context?.close();

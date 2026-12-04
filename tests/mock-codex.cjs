@@ -27,6 +27,23 @@ async function waitForTest(batch) {
 
 if (process.argv[2] === "--version") {
   console.log("codex-cli 0.0.0");
+} else if (process.argv[2] === "login") {
+  assert.deepEqual(process.argv.slice(2), ["login", "status"]);
+  const loggedOutFile = process.env.JP_ES_MOCK_LOGGED_OUT_FILE;
+  const login = process.env.JP_ES_MOCK_LOGIN;
+  if (login === "logged-out" || (loggedOutFile && existsSync(loggedOutFile))) {
+    console.log("Not logged in");
+    process.exitCode = 1;
+  } else if (login === "unknown") {
+    console.error("Error checking login status: PRIVATE_LOGIN_ERROR");
+    console.log('{"type":"turn.started"}');
+    process.exitCode = 1;
+  } else if (login === "api-key") {
+    console.error("API key configured - PRIVATE_KEY_FRAGMENT");
+    console.error("Authentication is checked when you send a request.");
+  } else {
+    console.error("Logged in using ChatGPT");
+  }
 } else {
   assert.equal(process.argv[2], "exec");
   process.stdin.setEncoding("utf8");
@@ -37,8 +54,10 @@ if (process.argv[2] === "--version") {
     assert.match(prompt, /STAR（状況→課題→行動→結果）/);
     assert.match(prompt, /PREP（結論→理由→具体例→結論）/);
     assert.match(prompt, /推敲.*冗長.*主述.*一文.*繰り返し/);
+    assert.match(prompt, /description は設問の補足説明であり、条件として扱うこと。/);
     const request = JSON.parse(prompt.split("参照データ（JSON）:\n").at(-1));
     assert.ok(request.fields.length <= 8);
+    assert.ok(request.fields.every(({ description }) => typeof description === "string"));
     if (request.materials.some(({ body }) => body === "model unavailable")) {
       verifyArgs(["-m", "gpt-6.2-astra"]);
       console.log(JSON.stringify({
@@ -77,6 +96,42 @@ if (process.argv[2] === "--version") {
       writeFileSync("answer.json", JSON.stringify({ answers: request.fields.map(({ index }) => ({
         fieldIndex: index, text: "試験", charCount: 2, materialRefs: ["不明"], note: "",
       })) }));
+      return;
+    }
+    if (request.materials.some(({ body }) => body === "description fixture")) {
+      const [described, legacy] = request.fields;
+      assert.equal(described.description, "チームでの役割を含めてください。");
+      assert.equal(legacy.description, "");
+    }
+    if (request.materials.some(({ body }) => body === "large answers")) {
+      const answers = request.fields.map(({ index }) => ({
+        fieldIndex: index, text: "文".repeat(18_000), charCount: 0, materialRefs: [], note: "",
+      }));
+      writeFileSync("answer.json", JSON.stringify({ answers }));
+      return;
+    }
+    const defect = request.materials.find(({ body }) => body.startsWith("partial answer: "))?.body.slice("partial answer: ".length);
+    if (defect) {
+      const [first, defective, last] = request.fields.map(({ index }) => ({
+        fieldIndex: index, text: `回答 ${index}🌱`, charCount: 0, materialRefs: [request.materials[0].title], note: "",
+      }));
+      delete first.note;
+      first.extra = "PRIVATE_EXTRA_ANSWER_KEY";
+      first.charCount = "ignored";
+      delete last.charCount;
+      const answers = [last, defective, first];
+      switch (defect) {
+        case "text": defective.text = 42; break;
+        case "note": defective.note = null; break;
+        case "refs shape": defective.materialRefs = request.materials[0].title; break;
+        case "refs title": defective.materialRefs.push("不明"); break;
+        case "unknown index": defective.fieldIndex = 999; break;
+        case "duplicate index": answers.push({ ...defective }); break;
+        case "missing": answers.splice(1, 1); break;
+        case "extra index": answers.push({ ...defective, fieldIndex: 999 }); break;
+        default: assert.fail(`Unknown mock defect: ${defect}`);
+      }
+      writeFileSync("answer.json", JSON.stringify({ answers }));
       return;
     }
     verifyArgs(request.materials.some(({ body }) => body === "custom options")

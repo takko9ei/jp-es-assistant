@@ -65,8 +65,12 @@ async function main() {
 
     const [noCodex] = await exchange(missingCLI, { type: "ping" });
     assert.equal(noCodex.codexAvailable, false);
+    assert.equal(noCodex.loggedIn, null);
     assert.equal(noCodex.error.code, "CODEX_UNAVAILABLE");
-    assert.deepEqual(await exchange(mockCLI, { type: "ping" }), [{ codexAvailable: true }]);
+    for (const [login, loggedIn] of [["chatgpt", true], ["api-key", true], ["logged-out", false], ["unknown", null]]) {
+      const reply = await exchange({ ...mockCLI, JP_ES_MOCK_LOGIN: login }, { type: "ping" });
+      assert.deepEqual(reply, [{ codexAvailable: true, loggedIn }]);
+    }
     const [badRequest] = await exchange(mockCLI, { fields: [], materials: [] });
     assert.equal(badRequest.error.code, "INVALID_REQUEST");
     const request = body => ({ fields: [field], materials: [{ title: "経験", body }] });
@@ -80,15 +84,18 @@ async function main() {
     }
     const [status, result, generated] = await exchange(mockCLI, request("活動の素材"));
     assert.deepEqual(status, { status: "generating", elapsedSeconds: 0, batch: 1, totalBatches: 1 });
-    assert.deepEqual(result, { status: "batch", batch: 1, totalBatches: 1, answers: generated.answers });
-    assert.equal(generated.answers[0].fieldIndex, field.index);
-    assert.deepEqual(generated.answers[0].materialRefs, ["経験"]);
+    assert.deepEqual(result, {
+      status: "batch", batch: 1, totalBatches: 1,
+      answers: [{ fieldIndex: field.index, text: "再生成した回答", charCount: 7, materialRefs: ["経験"], note: "" }],
+    });
+    assert.deepEqual(generated, { status: "done", answered: 1, failures: [] });
     const unicode = await exchange(mockCLI, request("unicode count"));
-    assert.equal(unicode.at(-1).answers[0].text.length, 4);
-    assert.equal(unicode.at(-1).answers[0].charCount, 3);
+    assert.equal(unicode[1].answers[0].text.length, 4);
     assert.equal(unicode[1].answers[0].charCount, 3);
+    assert.deepEqual(unicode.at(-1), { status: "done", answered: 1, failures: [] });
     const custom = await exchange(mockCLI, { ...request("custom options"), model: "gpt-6.2-sol", effort: "low" });
-    assert.equal(custom.at(-1).answers.length, 1);
+    assert.equal(custom[1].answers.length, 1);
+    assert.deepEqual(custom.at(-1), { status: "done", answered: 1, failures: [] });
     const unavailable = await exchange(mockCLI, { ...request("model unavailable"), model: "gpt-6.2-astra" });
     assert.match(unavailable.at(-1).error.message, /^The 'gpt-6\.2-astra' model is not supported when using Codex with a ChatGPT account\./);
     for (const options of [{ model: "gpt-6.2-sol & echo ignored" }, { effort: "unknown" }]) {
@@ -96,6 +103,53 @@ async function main() {
     }
 
     const batchFields = Array.from({ length: 70 }, (_, i) => ({ ...field, index: i + 1 }));
+    const described = await exchange(mockCLI, {
+      ...request("description fixture"),
+      fields: [{
+        ...batchFields[0], description: "チームでの役割を含めてください。", options: ["A", "B"], questionSource: "placeholder",
+      }, batchFields[1]],
+    });
+    assert.deepEqual(described.at(-1), { status: "done", answered: 2, failures: [] });
+    for (const fieldData of [{ description: 1 }, { options: "A" }, { options: ["A", 1] }, { questionSource: null }]) {
+      const invalid = await exchange(mockCLI, { ...request("活動の素材"), fields: [{ ...field, ...fieldData }] });
+      assert.equal(invalid[0].error.code, "INVALID_REQUEST");
+    }
+    const duplicate = await exchange(mockCLI, { ...request("活動の素材"), fields: [field, field] });
+    assert.equal(duplicate[0].error.code, "INVALID_REQUEST");
+
+    const validAnswer = index => ({
+      fieldIndex: index, text: `回答 ${index}🌱`, charCount: 5, materialRefs: ["経験"], note: "",
+    });
+    for (const defect of ["text", "note", "refs shape", "refs title", "unknown index", "duplicate index", "missing"]) {
+      const [progress, batch, done] = await exchange(mockCLI, {
+        ...request(`partial answer: ${defect}`), fields: batchFields.slice(0, 3),
+      });
+      assert.deepEqual(progress, { status: "generating", elapsedSeconds: 0, batch: 1, totalBatches: 1 }, defect);
+      assert.equal(batch.failure.error.code, "INVALID_OUTPUT", defect);
+      assert.deepEqual(batch, {
+        status: "batch", batch: 1, totalBatches: 1, answers: [validAnswer(1), validAnswer(3)],
+        failure: { fieldIndices: [2], error: batch.failure.error },
+      }, defect);
+      assert.deepEqual(done, { status: "done", answered: 2, failures: [batch.failure] }, defect);
+    }
+    const [, extraIndex, extraIndexDone] = await exchange(mockCLI, {
+      ...request("partial answer: extra index"), fields: batchFields.slice(0, 3),
+    });
+    assert.deepEqual(extraIndex, { status: "batch", batch: 1, totalBatches: 1, answers: [1, 2, 3].map(validAnswer) });
+    assert.deepEqual(extraIndexDone, { status: "done", answered: 3, failures: [] });
+
+    const large = await exchange(mockCLI, { ...request("large answers"), fields: batchFields.slice(0, 24) });
+    assert.deepEqual(large.map(({ status }) => status), ["generating", "batch", "generating", "batch", "generating", "batch", "done"]);
+    const largeBatches = large.filter(({ status }) => status === "batch");
+    assert.deepEqual(largeBatches.map(({ batch, totalBatches, answers }) => [batch, totalBatches, answers.length]),
+      [[1, 3, 8], [2, 3, 8], [3, 3, 8]]);
+    const largeAnswers = largeBatches.flatMap(({ answers }) => answers);
+    assert.deepEqual(largeAnswers.map(({ fieldIndex }) => fieldIndex), batchFields.slice(0, 24).map(({ index }) => index));
+    assert.ok(largeAnswers.every(({ text, charCount }) => text === "文".repeat(18_000) && charCount === 18_000));
+    assert.ok(Buffer.byteLength(JSON.stringify({ answers: largeAnswers })) > 1024 * 1024);
+    assert.deepEqual(large.at(-1), { status: "done", answered: 24, failures: [] });
+    assert.ok(Buffer.byteLength(JSON.stringify(large.at(-1))) < 100);
+
     const messages = await exchange(mockCLI, {
       fields: batchFields, materials: Array.from({ length: 32 }, (_, i) => ({ title: `素材 ${i + 1}`, body: "batch fixture" })),
     });
@@ -104,10 +158,12 @@ async function main() {
     const streamed = messages.filter(({ status }) => status === "batch");
     assert.deepEqual(streamed[1].failure.fieldIndices, batchFields.slice(8, 16).map(({ index }) => index));
     assert.match(streamed[1].failure.error.message, /ERROR: network error/);
-    assert.deepEqual(streamed.flatMap(({ answers = [] }) => answers), messages.at(-1).answers);
-    assert.deepEqual(messages.at(-1).answers.map(({ fieldIndex }) => fieldIndex),
-      batchFields.filter(({ index }) => index < 9 || index > 16).map(({ index }) => index));
-    assert.deepEqual(messages.at(-1).failures, [streamed[1].failure]);
+    assert.deepEqual(streamed.flatMap(({ answers = [] }) => answers),
+      batchFields.filter(({ index }) => index < 9 || index > 16).map(({ index }) => ({
+        fieldIndex: index, text: `回答 ${index}`, charCount: [...`回答 ${index}`].length,
+        materialRefs: [`素材 ${Math.ceil(index / 8)}`], note: "",
+      })));
+    assert.deepEqual(messages.at(-1), { status: "done", answered: 62, failures: [streamed[1].failure] });
 
     // Speed up only the production timers under test, without adding host configuration.
     const timers = join(temp, "timers.cjs");
@@ -116,16 +172,25 @@ const { setTimeout, setInterval } = globalThis;
 globalThis.setTimeout = (fn, delay, ...args) => setTimeout(fn, { 5000: 200, 600000: 1500 }[delay] ?? delay, ...args);
 globalThis.setInterval = (fn, delay, ...args) => setInterval(fn, delay === 30000 ? 250 : delay, ...args);
 `);
-    await writeFile(executable, `#!/bin/sh
-printf '%s\\n' '{"type":"turn.started"}' '{"type":"item.completed","item":{"text":"PRIVATE_ANSWER"}}'
+    const hangingOutput = `printf '%s\\n' '{"type":"turn.started"}' '{"type":"item.completed","item":{"text":"PRIVATE_ANSWER"}}'
 printf '%s\\n' 'Reading prompt from stdin...' '${"x".repeat(4_200)}' >&2
 printf '%s\\n' 'ERROR: failed to connect PRIVATE_MATERIAL' 'WARN: PRIVATE_QUESTION' >&2
 printf '%s\\n' 'ERROR: stream disconnected before completion token=PRIVATE_TOKEN' >&2
 sleep 60
-`);
+`;
+    await writeFile(executable, "#!/bin/sh\n" + hangingOutput);
     const [slow] = await exchange(mockCLI, { type: "ping" }, ["--require", timers]);
     assert.equal(slow.codexAvailable, false);
+    assert.equal(slow.loggedIn, null);
     assert.equal(slow.error.code, "CODEX_TIMEOUT");
+    await writeFile(executable, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' 'codex-cli 0.0.0'
+  exit 0
+fi
+${hangingOutput}`);
+    const slowLogin = await exchange(mockCLI, { type: "ping" }, ["--require", timers]);
+    assert.deepEqual(slowLogin, [{ codexAvailable: true, loggedIn: null }]);
     const timedOut = await exchange(mockCLI, {
       fields: [{ ...field, question: "PRIVATE_QUESTION" }],
       materials: [{ title: "PRIVATE_TITLE", body: "PRIVATE_MATERIAL" }],
@@ -141,7 +206,12 @@ sleep 60
 
     const logText = await readFile(log, "utf8");
     assert.doesNotMatch(logText, /PRIVATE_|活動について|活動の素材/);
-    const entry = logText.trimEnd().split("\n").map(JSON.parse).at(-1);
+    const entries = logText.trimEnd().split("\n").map(JSON.parse);
+    const probes = entries.filter(({ args }) => args[0] === "login");
+    assert.equal(probes.length, 5);
+    assert.ok(probes.every(({ stdoutTail, stderrTail, timeoutMs }) => stdoutTail === "" && stderrTail === "" && timeoutMs === 5_000));
+    assert.equal(probes.at(-1).errorCode, "CODEX_TIMEOUT");
+    const entry = entries.at(-1);
     assert.ok(Number.isFinite(Date.parse(entry.timestamp)));
     assert.equal(entry.args[0], "exec");
     assert.equal(entry.timeoutMs, 600_000);

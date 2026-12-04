@@ -196,13 +196,19 @@ async function checkNative() {
   retryNativeBtn.classList.add("hidden");
   nativeStatus.textContent = "本機 Codex を確認中…";
   updateAnalysisButtons();
+  let message = FALLBACK;
   try {
-    const reply = await callNative({ type: "ping" }, { timeout: 8_000 });
-    nativeReady = reply?.codexAvailable === true;
+    const reply = await callNative({ type: "ping" }, { timeout: 15_000 });
+    if (reply?.loggedIn === false) {
+      message = "Codex CLI は未ログインです。ターミナルで `codex login` を実行してください。";
+    } else if (reply?.codexAvailable === true) {
+      nativeReady = true;
+      message = "";
+    }
   } catch {
-    nativeReady = false;
+    // The fallback message also covers a disconnected native host.
   }
-  nativeStatus.textContent = nativeReady ? "" : FALLBACK;
+  nativeStatus.textContent = message;
   retryNativeBtn.classList.toggle("hidden", nativeReady);
   updateAnalysisButtons();
 }
@@ -214,16 +220,28 @@ async function generateAnswers(targetFields, materialBlocks, { status = analysis
   for (const [name, select] of Object.entries(generationSettings)) {
     if (select.value) request[name] = select.value;
   }
+  const streamedAnswers = [];
+  const streamedFailures = [];
   const reply = await callNative(request, {
     timeout: 610_000,
     onStatus: ({ elapsedSeconds = 0, batch = 1, totalBatches = 1 }) => {
       const progress = totalBatches > 1 ? `、${batch} / ${totalBatches} バッチ` : "";
       status.textContent = `Codex で回答を生成中…（${elapsedSeconds} 秒経過${progress}）`;
     },
-    onBatch,
+    onBatch: result => {
+      if (Array.isArray(result.answers)) streamedAnswers.push(...result.answers);
+      if (result.failure) streamedFailures.push(result.failure);
+      onBatch?.(result);
+    },
   });
-  if (!Array.isArray(reply?.answers)) throw new Error("Codex から有効な回答が届きませんでした。");
-  return reply;
+  if (reply?.status === "done") return { answers: streamedAnswers, failures: streamedFailures };
+  if (Array.isArray(reply?.answers)) {
+    return {
+      answers: streamedAnswers.length ? streamedAnswers : reply.answers,
+      failures: streamedFailures.length ? streamedFailures : reply.failures,
+    };
+  }
+  throw new Error("Codex から有効な回答が届きませんでした。");
 }
 
 async function refreshNativeAfterError(error) {
@@ -241,6 +259,7 @@ async function regenerateAnswer(field, card, status) {
   updateAnalysisButtons();
   try {
     const { answers: [answer] } = await generateAnswers([field], source, { status });
+    if (!answer) throw new Error("Codex から有効な回答が届きませんでした。");
     answers.set(field.index, answer);
     const replacement = createAnswerCard(field, answer);
     replacement.querySelector(".status").textContent = "再生成が完了しました。";
@@ -278,8 +297,8 @@ analyzeBtn.addEventListener("click", async () => {
     }
     const { answers: generated, failures = [] } = await generateAnswers(fields, source, {
       onBatch: result => {
+        if (Array.isArray(result.answers)) showGenerated(result.answers);
         if (result.failure) showFailure(result.failure);
-        else showGenerated(result.answers);
       },
     });
     showGenerated(generated);

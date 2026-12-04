@@ -65,6 +65,109 @@ function recordClipboard(page) {
   });
 }
 
+async function checkProfile(panel, worker) {
+  await worker.evaluate(() => chrome.storage.local.set({
+    profile: {
+      contact: { phone: "080-2222-3333" },
+      language: { toeflScore: "82" },
+      basic: { lastName: "試験", firstName: "旧名", fullName: "試験 旧名" },
+      address: { prefecture: "架空県", city: "見本市", full: "架空県見本市" },
+    },
+  }));
+  await panel.addInitScript(() => {
+    if (sessionStorage.getItem("profileReadTest")) return;
+    sessionStorage.setItem("profileReadTest", "attempted");
+    const storage = chrome.storage.local;
+    const originalGet = storage.get;
+    storage.get = function (key) {
+      if (key !== "profile") return originalGet.call(this, key);
+      storage.get = originalGet;
+      return Promise.reject(new Error("synthetic profile read failure"));
+    };
+  });
+  await panel.goto(new URL("sidepanel.html", worker.url()).href);
+  const save = panel.locator("#saveBtn");
+  const status = panel.locator("#profileStatus");
+  const edit = () => panel.getByRole("button", { name: "資料編集", exact: true }).click();
+  const field = path => panel.locator(`#editView [data-path="${path}"]`);
+  const stored = () => panel.evaluate(async () => (await chrome.storage.local.get("profile")).profile);
+  const saveProfile = async () => {
+    await save.click();
+    await status.getByText("プロフィールを保存しました。", { exact: true }).waitFor();
+    return stored();
+  };
+  const phoneFields = ["full", "part1", "part2", "part3", "hyphen", "international"];
+
+  await status.getByText(/プロフィールの読み込みに失敗しました.*synthetic profile read failure/).waitFor();
+  assert.equal(await save.isDisabled(), true);
+  const retry = panel.locator("#retryProfileBtn");
+  await retry.click();
+  await edit();
+  await field("phone.full").waitFor();
+  assert.equal(await retry.isVisible(), false);
+  assert.equal(await status.textContent(), "");
+  assert.equal(await field("phone.full").inputValue(), "08022223333");
+  assert.equal(await field("language.toefl").inputValue(), "82");
+  const migrated = await stored();
+  assert.equal(migrated.contact, undefined);
+  assert.deepEqual(migrated.language, { toefl: "82" });
+  assert.equal(migrated.meta.legacyMigrationComplete, true);
+
+  await field("phone.part2").fill("9876");
+  await field("phone.full").fill("09011111111");
+  await field("basic.firstName").fill("新名");
+  await field("address.prefecture").clear();
+  await field("address.city").clear();
+  assert.equal(await field("basic.fullName").inputValue(), "試験 新名");
+  assert.equal(await field("address.full").inputValue(), "");
+  const updated = await saveProfile();
+  assert.deepEqual(phoneFields.map(key => updated.phone[key]), [
+    "09011111111", "090", "1111", "1111", "090-1111-1111", "+81-90-1111-1111",
+  ]);
+  assert.equal(updated.basic.fullName, "試験 新名");
+  assert.equal(updated.address.full, "");
+
+  await field("phone.full").fill("08044445555");
+  await field("phone.part3").clear();
+  await field("basic.fullName").fill("手動氏名");
+  await field("basic.fullNameRoman").fill("Manual Name");
+  await field("basic.fullNameRoman").clear();
+  await field("address.full").fill("手動住所");
+  await panel.evaluate(() => {
+    const storage = chrome.storage.local;
+    const originalSet = storage.set;
+    storage.set = function (values) {
+      if (!Object.hasOwn(values, "profile")) return originalSet.call(this, values);
+      storage.set = originalSet;
+      return Promise.reject(new Error("synthetic profile write failure"));
+    };
+  });
+  await save.click();
+  await status.getByText(/プロフィールの保存に失敗しました.*synthetic profile write failure/).waitFor();
+  assert.equal(await save.textContent(), "保存");
+  assert.deepEqual(await stored(), updated);
+  assert.equal(await field("phone.part3").inputValue(), "");
+  assert.equal(await field("basic.fullName").inputValue(), "手動氏名");
+  const cleared = await saveProfile();
+  assert.deepEqual(phoneFields.map(key => cleared.phone[key]), phoneFields.map(() => ""));
+
+  await panel.reload();
+  await edit();
+  await field("phone.full").waitFor();
+  for (const key of phoneFields) {
+    assert.equal(await field(`phone.${key}`).inputValue(), "");
+  }
+  assert.equal(await panel.locator("#insertView").getByText("携帯電話番号（全部）", { exact: true }).count(), 0);
+  await field("basic.firstName").fill("別名");
+  await field("basic.firstNameRoman").fill("New");
+  await field("address.city").fill("別の市");
+  const manual = await saveProfile();
+  assert.equal(manual.basic.fullName, "手動氏名");
+  assert.equal(manual.basic.fullNameRoman, "");
+  assert.equal(manual.address.full, "手動住所");
+  console.log("Profile migration, phone edit priority, manual overrides, and storage failure retries OK");
+}
+
 async function main() {
   const profile = await mkdtemp(join(tmpdir(), "jp-es-fixtures-"));
   const extension = resolve(__dirname, "../smart-formfilled-chrome");
@@ -98,7 +201,8 @@ async function main() {
     assert.equal(worker.url(), new URL("background.js", extensionOrigin).href);
     console.log(`扩展 ID：${extensionId}`);
     const panel = await context.newPage();
-    await panel.goto(new URL("sidepanel.html", worker.url()).href);
+    if (real) await panel.goto(new URL("sidepanel.html", worker.url()).href);
+    else await checkProfile(panel, worker);
     // Exercise the panel as a tab without taking the form tab out of the foreground.
     const panelSession = await context.newCDPSession(panel);
     await panelSession.send("Emulation.setFocusEmulationEnabled", { enabled: true });

@@ -12,7 +12,7 @@
         <h1>JP ES Assistant</h1>
         <p>ESフォーム入力補助</p>
       </div>
-      <button id="saveBtn">保存</button>
+      <button id="saveBtn" disabled>保存</button>
     </header>
 
     <div class="tabs">
@@ -21,6 +21,8 @@
       <button class="tab" data-tab="edit">資料編集</button>
     </div>
 
+    <p id="profileStatus" class="status" role="status"></p>
+    <button type="button" id="retryProfileBtn" class="secondary hidden">プロフィールを再読み込み</button>
     <p id="copyStatus" class="status" role="status"></p>
     <main id="insertView" class="view"></main>
 

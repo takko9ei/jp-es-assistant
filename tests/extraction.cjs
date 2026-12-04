@@ -160,7 +160,32 @@ async function main() {
       ["rich-role", "richtext", undefined],
       ["rich-plain", "richtext", undefined],
     ]) assert.deepEqual([byId[id].type, byId[id].options], [type, options], id);
-    console.log(`Extraction: ${previous.fields.length + fields.length} fields, expected questions, limits, models and diagnostics, no DOM mutations`);
+
+    await page.goto(pathToFileURL(join(__dirname, "fixtures/extraction-choice-fallback.html")).href);
+    const fallback = await extract(page, source);
+    assert.deepEqual(fallback.fields.map(({ index, id, type, question, options = [] }) =>
+      [index, id, type, question, ...options]), [
+      [1, "monday", "checkbox-group", "参加できる曜日", "月曜", "水曜", "金曜"],
+      [4, "before-writing", "radio", "追加連絡"],
+      [5, "writing", "textarea", "追加連絡"],
+      [6, "after-writing", "radio", "追加連絡"],
+      [7, "mixed-radio", "radio", "希望する連絡方法"],
+      [8, "mixed-check", "checkbox", "希望する連絡方法"],
+      [9, "different-first", "checkbox", "担当する企画A"],
+      [10, "different-second", "checkbox", "担当する企画Ａ"],
+      [11, "empty-first", "radio", ""],
+      [12, "empty-second", "radio", ""],
+      [13, "form-first", "checkbox", "公開範囲"],
+      [14, "form-second", "checkbox", "公開範囲"],
+      [15, "no-form", "checkbox", "公開範囲"],
+      [16, "unnamed-morning", "radio-group", "希望する時間帯", "午前", "午後"],
+      [18, "aria-paper", "checkbox-group", "通知方法", "書面", "メール"],
+      [20, "before-named-group", "checkbox", "希望する会場"],
+      [21, "named-group", "checkbox-group", "希望する会場", "会場一", "会場二"],
+      [22, "after-named-group", "checkbox", "希望する会場"],
+    ]);
+    const count = previous.fields.length + fields.length + fallback.fields.length;
+    console.log(`Extraction: ${count} fields, expected questions, limits, models and diagnostics, no DOM mutations`);
   } finally {
     await browser.close();
   }

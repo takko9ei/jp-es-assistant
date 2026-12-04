@@ -247,6 +247,11 @@
     return [referenced, ariaLabel ? [ariaLabel] : [], labels];
   }
 
+  function optionLabel(field, question) {
+    const labels = labelTexts(field, false).filter(texts => texts.length).map(texts => texts.join(" "));
+    return labels.find(label => label !== question) ?? labels[0] ?? "";
+  }
+
   function placeholderQuestion(placeholder) {
     const text = clean(placeholder);
     const normalized = text.normalize("NFKC");
@@ -335,16 +340,20 @@
     };
     if (questionSource) result.questionSource = questionSource;
     if (group) {
-      result.options = group.map(member => labelTexts(member, false).find(texts => texts.length)?.join(" ") || "");
+      result.options = group.map(member => optionLabel(member));
     } else if (type === "select") {
       result.options = [...field.options].map(option => clean(option.label));
     }
     return result;
   }
 
+  function isChoice(field) {
+    return field.type === "radio" || field.type === "checkbox";
+  }
+
   function addField(field) {
     const name = field.getAttribute("name");
-    if (name && (field.type === "radio" || field.type === "checkbox")) {
+    if (name && isChoice(field)) {
       const owner = field.form || field.getRootNode();
       if (!groups.has(owner)) groups.set(owner, new Map());
       const ownerGroups = groups.get(owner);
@@ -359,6 +368,43 @@
     } else {
       entries.push({ field });
     }
+  }
+
+  function mergeAdjacentChoices() {
+    const extracted = entries.map(({ field, group }, position) => {
+      const index = position + 1;
+      const result = { index, ...extract(field, group) };
+      if (!isChoice(field) || group?.length > 1) return { result };
+
+      // An unnamed choice can use its own label as the standalone question.
+      let choice = result;
+      if (!group && result.question && result.question === labelTexts(field)[2].join(" ")) {
+        const context = extract(field, [field]);
+        if (context.question) choice = { index, ...context };
+      }
+      return { result, field, choice };
+    });
+
+    const fields = [];
+    for (let start = 0; start < extracted.length;) {
+      const { result, field, choice } = extracted[start];
+      let end = start + 1;
+      if (choice?.question) {
+        for (; end < extracted.length; end++) {
+          const next = extracted[end];
+          if (next.choice?.question !== choice.question || next.field.form !== field.form ||
+              next.field.type !== field.type) break;
+        }
+      }
+      if (end === start + 1) {
+        fields.push(result);
+      } else {
+        const options = extracted.slice(start, end).map(member => optionLabel(member.field, choice.question));
+        fields.push({ ...choice, type: field.type + "-group", options });
+      }
+      start = end;
+    }
+    return fields;
   }
 
   function isEligible(field) {
@@ -388,6 +434,6 @@
   }
 
   walk(document);
-  const fields = entries.map(({ field, group }, index) => ({ index: index + 1, ...extract(field, group) }));
+  const fields = mergeAdjacentChoices();
   return { fields, diagnostics };
 })();

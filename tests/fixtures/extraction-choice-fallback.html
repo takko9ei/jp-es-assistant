@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>選択項目の抽出テスト</title>
+
+<form>
+  <section>
+    <p>参加できる曜日</p>
+    <label><input type="checkbox" name="monday" id="monday" value="PRIVATE_MONDAY">月曜</label>
+    <label><input type="checkbox" name="wednesday" value="PRIVATE_WEDNESDAY">水曜</label>
+    <label><input type="checkbox" name="friday" value="PRIVATE_FRIDAY">金曜</label>
+  </section>
+
+  <section>
+    <input type="radio" id="before-writing" aria-label="追加連絡">
+    <textarea id="writing" aria-label="追加連絡"></textarea>
+    <input type="radio" id="after-writing" aria-label="追加連絡">
+  </section>
+
+  <section>
+    <input type="radio" id="mixed-radio" aria-label="希望する連絡方法">
+    <input type="checkbox" id="mixed-check" aria-label="希望する連絡方法">
+  </section>
+
+  <section>
+    <input type="checkbox" id="different-first" aria-label="担当する企画A">
+    <input type="checkbox" id="different-second" aria-label="担当する企画Ａ">
+  </section>
+
+  <section>
+    <input type="radio" id="empty-first">
+    <input type="radio" id="empty-second">
+  </section>
+
+  <input type="checkbox" id="form-first" aria-label="公開範囲">
+</form>
+
+<form>
+  <input type="checkbox" id="form-second" aria-label="公開範囲">
+</form>
+<input type="checkbox" id="no-form" aria-label="公開範囲">
+
+<fieldset>
+  <legend>希望する時間帯</legend>
+  <label><input type="radio" id="unnamed-morning">午前</label>
+  <label><input type="radio" name="" id="unnamed-afternoon">午後</label>
+</fieldset>
+
+<section>
+  <label><input type="checkbox" id="aria-paper" aria-label="通知方法">書面</label>
+  <label><input type="checkbox" aria-label="通知方法">メール</label>
+</section>
+
+<fieldset>
+  <legend>希望する会場</legend>
+  <input type="checkbox" id="before-named-group" aria-label="希望する会場">
+  <label><input type="checkbox" name="venues" id="named-group">会場一</label>
+  <label><input type="checkbox" name="venues">会場二</label>
+  <input type="checkbox" id="after-named-group" aria-label="希望する会場">
+</fieldset>

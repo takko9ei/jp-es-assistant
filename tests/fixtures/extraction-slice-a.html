@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>抽出テスト用フォーム</title>
+
+<form>
+  <section>
+    <div class="question">志望動機</div>
+    <span>【必須】</span>
+    <p>残り１００字</p>
+    <textarea id="remaining-empty"></textarea>
+  </section>
+
+  <section>
+    <div id="experience-heading">経験を入力してください</div>
+    <p>あと70字入力できます</p>
+    <textarea id="remaining-filled">PRIVATE_DRAFT</textarea>
+  </section>
+
+  <section>
+    <p>返答</p>
+    <p>あと０字入力できます</p>
+    <textarea id="remaining-zero"></textarea>
+  </section>
+
+  <section>
+    <h2>希望職種</h2>
+    <p>０／１００</p>
+    <textarea id="bare-counter"></textarea>
+  </section>
+
+  <section>
+    <header><h2>希望の条件</h2></header>
+    <div><div><div><div>
+      <p>0/130</p>
+      <textarea id="bare-nested"></textarea>
+    </div></div></div></div>
+  </section>
+
+  <section>
+    <header><h2>希望の部署</h2></header>
+    <div><div>
+      <p>現在の文字数：<strong><span>0</span>/140字</strong></p>
+      <textarea id="counter-descendant"></textarea>
+    </div></div>
+  </section>
+
+  <section>
+    <textarea id="bare-non-heading"></textarea>
+    <span>0/100</span>
+  </section>
+
+  <section>
+    <h2>4/10</h2>
+    <textarea id="fraction-title"></textarea>
+  </section>
+
+  <section>
+    <header><span class="question">4/10</span></header>
+    <textarea id="fraction-styled"></textarea>
+  </section>
+
+  <section>
+    <h2>自由記入欄</h2>
+    <p>０字／１００字 ※ 全角文字のみ入力してください。</p>
+    <textarea id="counter-note"></textarea>
+  </section>
+
+  <section>
+    <span class="form-label">回答</span>
+    <p>入力可能文字数：１２０字</p>
+    <textarea id="available"></textarea>
+  </section>
+
+  <section>
+    <p id="message-title">Message</p>
+    <div>12 / 1,000 characters</div>
+    <textarea id="english"></textarea>
+  </section>
+
+  <section>
+    <div>家族構成を記入してください</div>
+    <p>全角で入力してください。</p>
+    <p>改行せずに入力してください。</p>
+    <textarea id="format"></textarea>
+  </section>
+
+  <section>
+    <h2>回答の前半と後半</h2>
+    <textarea id="part-one" name="first"></textarea>
+    <textarea id="part-two" name="second"></textarea>
+  </section>
+
+  <section>
+    <div class="question-title">二つの例</div>
+    <div><textarea id="example-one"></textarea></div>
+    <div><textarea id="example-two"></textarea></div>
+  </section>
+
+  <section>
+    <span>任意</span>
+    <textarea id="after"></textarea>
+    <p>半角英数字で入力してください。</p>
+    <h2>勤務開始日を入力してください</h2>
+  </section>
+
+  <section>
+    <textarea id="placeholder" placeholder="研究内容（５０字以上、２００字以内）"></textarea>
+  </section>
+
+  <section>
+    <label for="placeholder-limit"><span class="label"><span>必須</span>感想（200字以内）</span></label>
+    <textarea id="placeholder-limit" placeholder="30字以上、100字以内"></textarea>
+  </section>
+
+  <section>
+    <label for="priority">学んだこと（200字以内）</label>
+    <small>30字以内</small>
+    <p>0/90字</p>
+    <textarea id="priority" aria-describedby="priority-note base-note base-note" maxlength="250"></textarea>
+    <small id="priority-note">40字以上</small>
+    <small id="base-note">句読点を含めてください。</small>
+  </section>
+
+  <section>
+    <h2>参加した活動（50字以上）</h2>
+    <p>0/100字</p>
+    <textarea id="aria-over-counter" aria-describedby="aria-bound"></textarea>
+    <span id="aria-bound" hidden><span>70字以上、180字以内</span></span>
+  </section>
+
+  <section>
+    <label for="aria-counter">見出しだけの設問</label>
+    <textarea id="aria-counter" aria-describedby="hidden-counter"></textarea>
+    <span id="hidden-counter" hidden>0 / 220 characters</span>
+  </section>
+
+  <section>
+    <h2>参加した行事</h2>
+    <p>0/100字</p>
+    <textarea id="counter-over-near"></textarea>
+    <small>50字以上、70字以内</small>
+  </section>
+
+  <section>
+    <span id="duplicate-title" hidden>一つ目の地域</span>
+    <span id="duplicate-note" hidden>10字以内</span>
+    <textarea id="duplicate-first" aria-labelledby="duplicate-title" aria-describedby="duplicate-note"></textarea>
+  </section>
+  <section>
+    <span id="duplicate-title" hidden>二つ目の地域</span>
+    <span id="duplicate-note" hidden>20字以内</span>
+    <textarea id="duplicate-second" aria-labelledby="duplicate-title" aria-describedby="duplicate-note"></textarea>
+  </section>
+  <section>
+    <textarea id="duplicate-foreign" aria-labelledby="duplicate-title" aria-describedby="duplicate-note"
+      placeholder="所在地"></textarea>
+  </section>
+  <section>
+    <span id="ambiguous" hidden>別の題目一</span>
+    <span id="ambiguous" hidden>別の題目二</span>
+    <textarea id="duplicate-ambiguous" aria-labelledby="ambiguous" aria-label="現住所"></textarea>
+  </section>
+
+  <fieldset>
+    <legend>希望する時間帯</legend>
+    <h2>選択してください</h2>
+    <label><input type="radio" name="schedule" id="morning" value="PRIVATE_MORNING" checked>午前</label>
+    <label for="afternoon">午後</label>
+    <input type="radio" name="schedule" id="afternoon" value="PRIVATE_AFTERNOON">
+  </fieldset>
+
+  <section>
+    <p class="question">希望する連絡方法</p>
+    <label><input type="checkbox" name="channels" id="phone" value="PRIVATE_PHONE">電話</label>
+    <label><input type="checkbox" name="channels" id="email" value="PRIVATE_EMAIL" checked>メール</label>
+    <span><label><input type="checkbox" id="no-name-check">公開に同意</label></span>
+    <span><label><input type="radio" id="no-name-radio">未定</label></span>
+  </section>
+
+  <section>
+    <label for="workplace">勤務地</label>
+    <select id="workplace">
+      <option value="PRIVATE_OTHER" selected>その他</option>
+      <optgroup label="地域">
+        <option value="PRIVATE_EAST" label="東日本">別表記</option>
+        <option value="PRIVATE_WEST">西日本</option>
+      </optgroup>
+    </select>
+  </section>
+
+  <section>
+    <div class="question">補足事項</div>
+    <div role="textbox" contenteditable id="rich-role"><p id="rich-private">PRIVATE_RICH_ROLE</p></div>
+  </section>
+  <section>
+    <p>自由記述</p>
+    <div contenteditable="plaintext-only" id="rich-plain">PRIVATE_RICH_PLAIN</div>
+  </section>
+  <section>
+    <input id="private-reference" aria-labelledby="rich-private" aria-label="連絡先">
+  </section>
+
+  <section>
+    <textarea hidden id="hidden-attribute">PRIVATE_HIDDEN</textarea>
+    <textarea style="display:none" id="hidden-display"></textarea>
+    <textarea style="visibility:hidden" id="hidden-visibility"></textarea>
+    <input type="hidden" value="PRIVATE_TOKEN">
+    <textarea disabled></textarea>
+    <details>
+      <summary>詳細 <input id="summary-field" aria-label="詳細の選択"></summary>
+      <textarea id="closed-details"></textarea>
+    </details>
+  </section>
+</form>
+
+<form>
+  <fieldset>
+    <legend>別のフォーム</legend>
+    <label><input id="evening" type="radio" name="schedule">夜</label>
+  </fieldset>
+</form>
+
+<div id="shadow-host"></div>
+<div id="hidden-shadow-host" aria-hidden="true"></div>
+<iframe title="same origin" srcdoc='<h2>同一オリジン</h2><textarea id="local-frame"></textarea>'></iframe>
+<iframe title="other origin" src="http://other.extraction.test/form.html"></iframe>
+
+<script>
+  document.querySelector("#shadow-host").attachShadow({ mode: "open" }).innerHTML =
+    '<h2>シャドー内の設問</h2><textarea id="shadow-direct">PRIVATE_SHADOW_DRAFT</textarea>';
+  document.querySelector("#hidden-shadow-host").attachShadow({ mode: "open" }).innerHTML =
+    '<textarea id="hidden-shadow"></textarea>';
+</script>

@@ -83,8 +83,10 @@ async function extractActiveFields() {
     target: { tabId: tab.id },
     files: ["content.js"],
   });
-  if (!Array.isArray(injection?.result)) throw new Error("ページから項目を取得できませんでした。");
-  return injection.result;
+  const result = injection?.result;
+  const fields = Array.isArray(result) ? result : result?.fields;
+  if (!Array.isArray(fields)) throw new Error("ページから項目を取得できませんでした。");
+  return fields;
 }
 
 function createAnswerCard(field, answer) {

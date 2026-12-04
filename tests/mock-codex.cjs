@@ -121,6 +121,18 @@ if (process.argv[2] === "--version") {
       writeFileSync("answer.json", JSON.stringify({ answers }));
       return;
     }
+    const duplicateMaterials = request.materials.filter(({ title }) => title.startsWith("duplicate.md › "));
+    if (duplicateMaterials.length) {
+      assert.deepEqual(duplicateMaterials.map(({ title }) => title), [
+        "duplicate.md › 経験 <img src=x>", "duplicate.md › 経験 <img src=x>（2）",
+      ]);
+      const answers = request.fields.map(({ index }) => ({
+        fieldIndex: index, text: duplicateMaterials[index - 1].body, charCount: 0,
+        materialRefs: [duplicateMaterials[index - 1].title], note: "",
+      }));
+      writeFileSync("answer.json", JSON.stringify({ answers }));
+      return;
+    }
     const defect = request.materials.find(({ body }) => body.startsWith("partial answer: "))?.body.slice("partial answer: ".length);
     if (defect) {
       const [first, defective, last] = request.fields.map(({ index }) => ({

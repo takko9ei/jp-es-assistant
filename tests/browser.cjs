@@ -168,6 +168,127 @@ async function checkProfile(panel, worker) {
   console.log("Profile migration, phone edit priority, manual overrides, and storage failure retries OK");
 }
 
+async function checkMaterials(panel, page) {
+  const input = panel.locator("#materialFiles");
+  const status = panel.locator("#materialStatus");
+  const analysis = panel.locator("#analysisStatus");
+  const analyze = panel.locator("#analyzeBtn");
+  const first = panel.locator('#answerList [data-field-index="1"]');
+  const second = panel.locator('#answerList [data-field-index="2"]');
+  const stale = "素材が変更されています";
+  const file = (name, contents) => ({ name, mimeType: "text/markdown", buffer: Buffer.from(contents) });
+  const duplicate = secondBody => file("duplicate.md", `## 経験 <img src=x>\n第一\n## 経験 <img src=x>\n${secondBody}`);
+  const getSaved = () => panel.evaluate(async () => (await chrome.storage.session.get(DRAFT_KEY))[DRAFT_KEY]);
+  await panel.evaluate(async () => chrome.storage.local.remove((await chrome.storage.local.getKeys())
+    .filter(key => key.startsWith(MATERIAL_PREFIX))));
+
+  await input.setInputFiles(duplicate("第二"));
+  const duplicateSummary = panel.getByText("duplicate.md（2 ブロック）", { exact: true });
+  await duplicateSummary.waitFor();
+  const beforeInvalid = await panel.evaluate(() => chrome.storage.local.get("es.material:duplicate.md"));
+  await input.setInputFiles([
+    file("duplicate.md", [0x23, 0x0a, 0xc3, 0x28]),
+    file("invalid.md", [0xff]),
+    file("warning.md", "\uFEFF## 最初\r\n正当な置換文字 �\r\n~~~md\r\n## フェンス内\r\n残り"),
+  ]);
+  await status.getByText(/warning\.md：閉じられていないコードフェンスがあります/).waitFor();
+  assert.match(await status.textContent(), /duplicate\.md は UTF-8 として読み込めませんでした/);
+  assert.match(await status.textContent(), /invalid\.md は UTF-8 として読み込めませんでした/);
+  assert.match(await status.textContent(), /取り込みました（warning\.md）/);
+  assert.equal(await input.isEnabled(), true);
+  const stored = await panel.evaluate(() => chrome.storage.local.get(null));
+  assert.deepEqual(stored["es.material:duplicate.md"], beforeInvalid["es.material:duplicate.md"]);
+  assert.equal(stored["es.material:invalid.md"], undefined);
+  assert.deepEqual(stored["es.material:warning.md"], {
+    name: "warning.md", markdown: "## 最初\r\n正当な置換文字 �\r\n~~~md\r\n## フェンス内\r\n残り",
+    blocks: [{ headingPath: ["最初"], body: "正当な置換文字 �\n~~~md\n## フェンス内\n残り" }],
+  });
+
+  const url = `${origin}/materials-integrity.html`;
+  await page.route(url, route => route.fulfill({ contentType: "text/html; charset=utf-8",
+    body: "<label>最初の設問<textarea></textarea></label><label>次の設問<textarea></textarea></label>" }));
+  await page.goto(url);
+  await page.bringToFront();
+  await analyze.evaluate(button => button.click());
+  await analysis.getByText("2 件の回答生成が完了しました。", { exact: true }).waitFor();
+  const titles = ["duplicate.md › 経験 <img src=x>", "duplicate.md › 経験 <img src=x>（2）"];
+  assert.deepEqual(await panel.locator(".material-refs").allTextContents(), titles.map(title => `引用素材 ${title}`));
+  assert.equal(await panel.locator(".material-refs img").count(), 0);
+  const original = await getSaved();
+  const hashes = original.answersSoFar.map(({ materialHashes }, index) => materialHashes[titles[index]]);
+  hashes.forEach(hash => assert.match(hash, /^[\da-f]+$/));
+  assert.notEqual(hashes[0], hashes[1]);
+
+  await input.setInputFiles(duplicate("第二・訂正"));
+  await second.locator(".material-refs").getByText(stale, { exact: true }).waitFor();
+  assert.equal(await first.getByText(stale, { exact: true }).count(), 0);
+  assert.equal(await second.locator(".answer-text").textContent(), "第二");
+  await panel.reload();
+  await panel.getByRole("button", { name: "素材", exact: true }).click();
+  await page.bringToFront();
+  await second.locator(".material-refs").getByText(stale, { exact: true }).waitFor();
+  await panel.waitForFunction(() => !document.querySelector('[data-field-index="2"] .regenerate').disabled);
+  await second.locator(".regenerate").evaluate(button => button.click());
+  await second.getByText("再生成が完了しました。", { exact: true }).waitFor();
+  assert.equal(await second.locator(".answer-text").textContent(), "第二・訂正");
+  assert.equal(await second.getByText(stale, { exact: true }).count(), 0);
+  const duplicateDetails = panel.locator("#materialList details").filter({ has: duplicateSummary });
+  await duplicateSummary.click();
+  await duplicateDetails.getByRole("button", { name: "削除", exact: true }).click();
+  await first.locator(".material-refs").getByText(stale, { exact: true }).waitFor();
+  await second.locator(".material-refs").getByText(stale, { exact: true }).waitFor();
+  await input.setInputFiles(duplicate("第二・訂正"));
+  await panel.waitForFunction(() => !document.querySelector(".material-changed"));
+
+  await panel.locator("#codexModel").selectOption("gpt-6.2-sol");
+  await panel.locator("#codexEffort").selectOption("high");
+  await page.bringToFront();
+  const baseRequest = await panel.evaluate(async () => ({
+    fields: (await extractActiveFields()).fields, materials: getMaterialBlocks(),
+    model: generationSettings.model.value, effort: generationSettings.effort.value,
+  }));
+  const blocks = [
+    { title: "budget.md › 大", body: "文".repeat(650_000) },
+    { title: "budget.md › 小", body: "小".repeat(100_000) },
+    { title: "budget.md › 中", body: '"'.repeat(450_000) },
+  ];
+  const byteSize = value => Buffer.byteLength(JSON.stringify(value), "utf8");
+  const baseBytes = byteSize({ ...baseRequest, materials: [...baseRequest.materials, ...blocks] });
+  async function importBudget(total) {
+    const padding = "x".repeat(total - baseBytes);
+    const markdown = blocks.map(({ title, body }, index) =>
+      `## ${title.split(" › ")[1]}\n${body}${index === 0 ? padding : ""}`).join("\n");
+    await input.setInputFiles(file("budget.md", markdown));
+    await panel.waitForFunction(length => getMaterialBlocks().find(({ title }) => title === "budget.md › 大")?.body.length === length,
+      blocks[0].body.length + padding.length);
+    return [{ ...blocks[0], body: blocks[0].body + padding }, ...blocks.slice(1)];
+  }
+  const budgetBlocks = await importBudget(4_010_000);
+  await panel.evaluate(() => {
+    globalThis.budgetRequests = [];
+    callNative = async request => {
+      budgetRequests.push(new TextEncoder().encode(JSON.stringify(request)).length);
+      throw nativeError("REQUEST_TOO_LARGE", "送信する素材とフォーム情報が 4 MB を超えています。");
+    };
+  });
+  const beforeBudget = await getSaved();
+  await analyze.evaluate(button => button.click());
+  await analysis.getByText(/4\.01 MB.*素材を減らしてください/).waitFor();
+  const expectedSizes = [budgetBlocks[0], budgetBlocks[2], budgetBlocks[1]]
+    .map(block => `${block.title}（${byteSize(block).toLocaleString("ja-JP")} バイト）`).join("、");
+  assert.ok((await analysis.textContent()).endsWith(expectedSizes));
+  await first.locator(".regenerate").evaluate(button => button.click());
+  await first.locator(".status").getByText(/上限の 4 MB を超えている/).waitFor();
+  assert.deepEqual(await panel.evaluate(() => budgetRequests), []);
+  assert.deepEqual(await getSaved(), beforeBudget);
+
+  await importBudget(4_000_000);
+  await analyze.evaluate(button => button.click());
+  await analysis.getByText(/素材の合計サイズが大きすぎる可能性があります/).waitFor();
+  assert.deepEqual(await panel.evaluate(() => budgetRequests), [4_000_000]);
+  console.log("Material import warnings, strict UTF-8, citation integrity, and UTF-8 request budget OK");
+}
+
 async function main() {
   const profile = await mkdtemp(join(tmpdir(), "jp-es-fixtures-"));
   const extension = resolve(__dirname, "../smart-formfilled-chrome");
@@ -602,6 +723,7 @@ async function main() {
       assert.deepEqual(refreshed.answersSoFar, []);
       assert.deepEqual(refreshed.failures, []);
       console.log("Writing-only generation, conflicts, diagnostics, empty answer counts, copy confirmation, and session draft restoration OK");
+      await checkMaterials(reopened, page);
     }
   } finally {
     await context?.close();

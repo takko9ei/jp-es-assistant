@@ -5,7 +5,7 @@ const materialList = document.getElementById("materialList");
 const materialStatus = document.getElementById("materialStatus");
 const materials = new Map();
 
-function indexMarkdown(markdown) {
+function parseMarkdownMaterials(markdown) {
   const blocks = [];
   let headingPath = [];
   let lines = [];
@@ -42,14 +42,32 @@ function indexMarkdown(markdown) {
     }
   }
   finishBlock();
-  return blocks;
+  const warnings = fence ? ["閉じられていないコードフェンスがあります。残り全体が1ブロックとして取り込まれました"] : [];
+  return { blocks, warnings };
 }
 
 function getMaterialBlocks() {
-  return [...materials.values()].flatMap(({ name, blocks }) => blocks.map(({ headingPath, body }) => ({
-    title: [name, ...headingPath].join(" › "),
-    body,
-  })));
+  // Use the same file order after a reload, regardless of the import order.
+  const blocks = [...materials.keys()].sort().flatMap(key => {
+    const { name, blocks } = materials.get(key);
+    return blocks.map(({ headingPath, body }) => ({ title: [name, ...headingPath].join(" › "), body }));
+  });
+  const reserved = new Set(blocks.map(({ title }) => title));
+  const nextSuffix = new Map();
+  for (const block of blocks) {
+    const { title } = block;
+    if (!nextSuffix.has(title)) {
+      nextSuffix.set(title, 2);
+      continue;
+    }
+    let suffix = nextSuffix.get(title);
+    do {
+      block.title = `${title}（${suffix++}）`;
+    } while (reserved.has(block.title));
+    reserved.add(block.title);
+    nextSuffix.set(title, suffix);
+  }
+  return blocks;
 }
 
 function renderMaterials() {
@@ -62,7 +80,8 @@ function renderMaterials() {
     return;
   }
 
-  for (const [key, { name, markdown, blocks }] of materials) {
+  for (const key of [...materials.keys()].sort()) {
+    const { name, markdown, blocks } = materials.get(key);
     const details = document.createElement("details");
     details.className = "sub-block";
     const summary = document.createElement("summary");
@@ -102,17 +121,27 @@ materialFiles.addEventListener("change", async () => {
   materialFiles.disabled = true;
   const imported = [];
   const errors = [];
+  const warnings = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
     for (const file of files) {
       try {
         if (!/\.md$/i.test(file.name)) throw new Error(".md ファイルを選択してください");
-        const markdown = await file.text();
-        const blocks = indexMarkdown(markdown);
+        const bytes = await file.arrayBuffer();
+        let markdown;
+        try {
+          markdown = decoder.decode(bytes);
+        } catch {
+          errors.push(`${file.name} は UTF-8 として読み込めませんでした`);
+          continue;
+        }
+        const { blocks, warnings: fileWarnings } = parseMarkdownMaterials(markdown);
         if (!blocks.length) throw new Error("本文がありません");
         await chrome.storage.local.set({
           [MATERIAL_PREFIX + file.name]: { name: file.name, markdown, blocks },
         });
         imported.push(file.name);
+        warnings.push(...fileWarnings.map(warning => `${file.name}：${warning}`));
       } catch (error) {
         errors.push(`${file.name}（${error.message}）`);
       }
@@ -120,6 +149,7 @@ materialFiles.addEventListener("change", async () => {
     materialStatus.textContent = [
       imported.length && `取り込みました（${imported.join("、")}）。`,
       errors.length && `取り込めませんでした（${errors.join("、")}）。`,
+      ...warnings,
     ].filter(Boolean).join(" ");
   } finally {
     materialFiles.value = "";
@@ -136,7 +166,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     else materials.delete(key);
     updated = true;
   }
-  if (updated) renderMaterials();
+  if (updated) {
+    renderMaterials();
+    window.dispatchEvent(new Event("materialschange"));
+  }
 });
 
 async function loadMaterials() {
@@ -149,6 +182,7 @@ async function loadMaterials() {
     materialStatus.textContent = `素材を読み込めませんでした（${error.message}）。`;
   } finally {
     renderMaterials();
+    window.dispatchEvent(new Event("materialschange"));
     materialFiles.disabled = false;
   }
 }

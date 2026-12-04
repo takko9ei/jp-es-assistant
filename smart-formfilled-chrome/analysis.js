@@ -23,6 +23,7 @@ const DRAFT_KEY = "jpesDraftsV1";
 const WRITING_TYPES = new Set(["text", "textarea", "richtext"]);
 const CHOICE_TYPES = new Set(["radio-group", "checkbox-group", "select"]);
 const COPY_LABEL = "回答をコピー";
+const MAX_REQUEST_BYTES = 4_000_000;
 let nativeReady = false;
 let busy = false;
 let draft;
@@ -36,6 +37,7 @@ let copyConfirmation;
 const writingFields = new Map();
 const answers = new Map();
 const failures = new Map();
+let currentMaterialHashes = hashMaterials(getMaterialBlocks());
 
 const settingsReady = loadGenerationSettings();
 
@@ -211,7 +213,7 @@ function renderDraft(diagnostics, waiting) {
 
 async function restoreDraft() {
   try {
-    const { [DRAFT_KEY]: saved } = await chrome.storage.session.get(DRAFT_KEY);
+    const [{ [DRAFT_KEY]: saved }] = await Promise.all([chrome.storage.session.get(DRAFT_KEY), materialsReady]);
     if (!saved) return;
     const { sourceUrl, sourceTabId, savedAt, fields, answersSoFar, failures: savedFailures } = saved;
     draft = { sourceUrl, sourceTabId, savedAt, fields };
@@ -244,6 +246,37 @@ function copyAnswer(button, text, status, over) {
     button, deadline: performance.now() + 3_000, timer: setTimeout(clearCopyConfirmation, 3_000),
   };
 }
+
+function hashMaterials(blocks) {
+  return new Map(blocks.map(({ title, body }) => {
+    let hash = 5381;
+    for (let i = 0; i < body.length; i++) hash = (Math.imul(hash, 33) + body.charCodeAt(i)) >>> 0;
+    return [title, hash.toString(16)];
+  }));
+}
+
+function renderMaterialRefs(line, answer) {
+  line.textContent = "引用素材 ";
+  for (const [index, title] of answer.materialRefs.entries()) {
+    line.append(index ? `、${title}` : title);
+    const savedHash = answer.materialHashes?.[title];
+    const currentHash = currentMaterialHashes.get(title);
+    if (currentHash === undefined || (typeof savedHash === "string" && savedHash !== currentHash)) {
+      const badge = document.createElement("span");
+      badge.className = "answer-count material-changed";
+      badge.textContent = "素材が変更されています";
+      line.append(" ", badge);
+    }
+  }
+}
+
+window.addEventListener("materialschange", () => {
+  currentMaterialHashes = hashMaterials(getMaterialBlocks());
+  for (const line of answerList.querySelectorAll(".material-refs")) {
+    const index = Number(line.closest(".answer").dataset.fieldIndex);
+    renderMaterialRefs(line, answers.get(index));
+  }
+});
 
 function createAnswerCard(field, waiting = false) {
   const card = document.createElement("article");
@@ -312,8 +345,8 @@ function createAnswerCard(field, waiting = false) {
   card.append(body);
   if (answer?.materialRefs.length) {
     const refs = document.createElement("p");
-    refs.className = "field-meta";
-    refs.textContent = `引用素材 ${answer.materialRefs.join("、")}`;
+    refs.className = "field-meta material-refs";
+    renderMaterialRefs(refs, answer);
     card.append(refs);
   }
   if (failure || answer?.note) {
@@ -398,13 +431,32 @@ async function checkNative() {
   updateAnalysisButtons();
 }
 
-async function generateAnswers(targetFields, materialBlocks, { status = analysisStatus, onBatch } = {}) {
-  status.textContent = "Codex の起動を待機中…";
-  await settingsReady;
+function prepareGenerationRequest(targetFields, materialBlocks) {
   const request = { fields: targetFields, materials: materialBlocks };
   for (const [name, select] of Object.entries(generationSettings)) {
     if (select.value) request[name] = select.value;
   }
+  const encoder = new TextEncoder();
+  const byteSize = value => encoder.encode(JSON.stringify(value)).length;
+  const total = byteSize(request);
+  if (total > MAX_REQUEST_BYTES) {
+    const largest = materialBlocks.map(material => ({ title: material.title, bytes: byteSize(material) }))
+      .sort((a, b) => b.bytes - a.bytes).slice(0, 3)
+      .map(({ title, bytes }) => `${title}（${bytes.toLocaleString("ja-JP")} バイト）`).join("、");
+    const megabytes = (total / 1_000_000).toLocaleString("ja-JP", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    throw new Error(`送信する素材とフォーム情報は ${megabytes} MB です。上限の 4 MB を超えているため、素材を減らしてください。容量の大きい素材：${largest}`);
+  }
+  return request;
+}
+
+async function generateAnswers(request, { status = analysisStatus, onBatch } = {}) {
+  status.textContent = "Codex の起動を待機中…";
+  const sentHashes = hashMaterials(request.materials);
+  const attachHashes = answer => ({
+    ...answer,
+    materialHashes: Object.fromEntries(answer.materialRefs.filter(title => sentHashes.has(title))
+      .map(title => [title, sentHashes.get(title)])),
+  });
   const streamedAnswers = [];
   const streamedFailures = [];
   const reply = await callNative(request, {
@@ -414,15 +466,19 @@ async function generateAnswers(targetFields, materialBlocks, { status = analysis
       status.textContent = `Codex で回答を生成中…（${elapsedSeconds} 秒経過${progress}）`;
     },
     onBatch: result => {
-      if (Array.isArray(result.answers)) streamedAnswers.push(...result.answers);
+      const generated = Array.isArray(result.answers) ? result.answers.map(attachHashes) : [];
+      streamedAnswers.push(...generated);
       if (result.failure) streamedFailures.push(result.failure);
-      onBatch?.(result);
+      onBatch?.({ ...result, answers: generated });
     },
+  }).catch(error => {
+    if (error.code === "REQUEST_TOO_LARGE") error.message += " 素材の合計サイズが大きすぎる可能性があります。";
+    throw error;
   });
   if (reply?.status === "done") return { answers: streamedAnswers, failures: streamedFailures };
   if (Array.isArray(reply?.answers)) {
     return {
-      answers: streamedAnswers.length ? streamedAnswers : reply.answers,
+      answers: streamedAnswers.length ? streamedAnswers : reply.answers.map(attachHashes),
       failures: streamedFailures.length ? streamedFailures : reply.failures,
     };
   }
@@ -454,7 +510,9 @@ async function regenerateAnswer(field, status) {
   try {
     const tab = await getActiveTab();
     if (!tab?.url || tab.url !== draft.sourceUrl) return;
-    const result = await generateAnswers([field], source, {
+    await settingsReady;
+    const request = prepareGenerationRequest([field], source);
+    const result = await generateAnswers(request, {
       status,
       onBatch: batch => {
         applyAnswer(batch.answers?.find(answer => answer.fieldIndex === field.index));
@@ -495,7 +553,7 @@ analyzeBtn.addEventListener("click", async () => {
   busy = true;
   updateAnalysisButtons();
   try {
-    await Promise.all([materialsReady, draftReady]);
+    await Promise.all([materialsReady, draftReady, settingsReady]);
     const source = getMaterialBlocks();
     if (!source.length) {
       analysisStatus.textContent = EMPTY_MATERIALS;
@@ -518,6 +576,16 @@ analyzeBtn.addEventListener("click", async () => {
       return;
     }
     const { fields, diagnostics, sourceUrl, sourceTabId } = extraction;
+    const targets = fields.filter(field => WRITING_TYPES.has(field.type) && !contradiction(field));
+    let request;
+    if (targets.length) {
+      try {
+        request = prepareGenerationRequest(targets, source);
+      } catch (error) {
+        analysisStatus.textContent = error.message;
+        return;
+      }
+    }
     draft = { sourceUrl, sourceTabId, savedAt: Date.now(), fields };
     previousDraft = false;
     showOtherPageDraft = false;
@@ -531,14 +599,13 @@ analyzeBtn.addEventListener("click", async () => {
     renderDraft(diagnostics, true);
     await Promise.all([saveDraft(), refreshActiveUrl()]);
 
-    const targets = [...writingFields.values()].filter(field => !failures.has(field.index));
-    if (!targets.length) {
+    if (!request) {
       showGenerationSummary();
       return;
     }
     let generationError;
     try {
-      const result = await generateAnswers(targets, source, {
+      const result = await generateAnswers(request, {
         onBatch: batch => {
           showBatch(Array.isArray(batch.answers) ? batch.answers : [], batch.failure);
           saveDraft();

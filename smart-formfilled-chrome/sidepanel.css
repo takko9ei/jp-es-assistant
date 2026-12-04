@@ -281,7 +281,8 @@ button:disabled {
   color: #981b1b;
 }
 
-.answer-count.under-limit {
+.answer-count.under-limit,
+.answer-count.material-changed {
   background: #fff2c2;
   color: #654600;
 }

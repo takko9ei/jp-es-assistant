@@ -1,10 +1,10 @@
-# JP ES Form Assistant 2.0.5
+# JP ES Form Assistant 2.1.0
 
 [日本語](README.md) | **English** | [简体中文](README.zh-CN.md)
 
 A Chrome extension that drafts answers for Japanese job-hunting entry sheets (ES) from your own Markdown materials. Registered personal details — name, phone, address, education, qualifications — can also be copied from the side panel.
 
-**v2.0.5** Form analysis skips character counters when looking for questions, checks nearby headings, and extracts limits from counters.
+**v2.1.0** Major extraction and reliability improvements: more character-counter formats (remaining-count, bare N/M, English), question descriptions (aria-describedby) are now passed to generation, radio/checkbox fields are grouped with their options, drafts are kept and labelled by source page, empty answers count as "insufficient material" instead of completions, contradictory length limits are caught before sending, phone numbers are normalized across formats, and duplicate material titles / encoding problems are detected. **The native host changed — please re-run the install script.**
 
 ## How to use
 

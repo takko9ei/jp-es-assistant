@@ -1,8 +1,15 @@
 const analyzeBtn = document.getElementById("analyzeBtn");
 const analysisStatus = document.getElementById("analysisStatus");
+const fieldSummary = document.getElementById("fieldSummary");
+const extractionDiagnostics = document.getElementById("extractionDiagnostics");
 const fieldList = document.getElementById("fieldList");
 const answersSection = document.getElementById("answersSection");
 const answerList = document.getElementById("answerList");
+const draftSource = document.getElementById("draftSource");
+const draftSourceText = document.getElementById("draftSourceText");
+const draftContent = document.getElementById("draftContent");
+const toggleDraftBtn = document.getElementById("toggleDraftBtn");
+const draftStorageStatus = document.getElementById("draftStorageStatus");
 const retryNativeBtn = document.getElementById("retryNativeBtn");
 const nativeStatus = document.getElementById("nativeStatus");
 const settingsStatus = document.getElementById("settingsStatus");
@@ -12,10 +19,23 @@ const generationSettings = {
 };
 const settingKey = name => `es.codex.${name}`;
 const FALLBACK = "未检测到本机 Codex，已切换为剪贴板模式";
+const DRAFT_KEY = "jpesDraftsV1";
+const WRITING_TYPES = new Set(["text", "textarea", "richtext"]);
+const CHOICE_TYPES = new Set(["radio-group", "checkbox-group", "select"]);
+const COPY_LABEL = "回答をコピー";
 let nativeReady = false;
 let busy = false;
-let fieldsByIndex = new Map();
-let answers = new Map();
+let draft;
+let previousDraft = false;
+let showOtherPageDraft = false;
+let activeUrl;
+let activeTabId;
+let activeTabQuery = 0;
+let draftWrite = Promise.resolve();
+let copyConfirmation;
+const writingFields = new Map();
+const answers = new Map();
+const failures = new Map();
 
 const settingsReady = loadGenerationSettings();
 
@@ -54,6 +74,14 @@ function formatLength({ length, maxLength }) {
   ].filter(Boolean).join(" / ") || "指定なし";
 }
 
+function contradiction({ length, maxLength }) {
+  const max = Math.min(length.max ?? Infinity, maxLength ?? Infinity);
+  if (length.min !== null && length.min > max) {
+    return `制約が矛盾しています（最低${length.min}字／上限${max}字）。ページ側の指定を確認してください`;
+  }
+  return "";
+}
+
 function renderFields(fields) {
   fieldList.replaceChildren();
   for (const field of fields) {
@@ -76,8 +104,13 @@ function renderFields(fields) {
   }
 }
 
-async function extractActiveFields() {
+async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
+}
+
+async function extractActiveFields() {
+  const tab = await getActiveTab();
   if (tab?.id === undefined) throw new Error("現在のタブを取得できません。");
   const [injection] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
@@ -86,10 +119,133 @@ async function extractActiveFields() {
   const result = injection?.result;
   const fields = Array.isArray(result) ? result : result?.fields;
   if (!Array.isArray(fields)) throw new Error("ページから項目を取得できませんでした。");
-  return fields;
+  if ((await chrome.tabs.get(tab.id)).url !== tab.url) {
+    throw new Error("抽出中にページが移動しました。");
+  }
+  return { fields, diagnostics: result?.diagnostics, sourceUrl: tab.url ?? "", sourceTabId: tab.id };
 }
 
-function createAnswerCard(field, answer) {
+function sameDraftPage() {
+  return Boolean(activeUrl && activeUrl === draft?.sourceUrl);
+}
+
+function updateDraftAccess() {
+  if (!draft) return;
+  const otherPage = !sameDraftPage();
+  const collapsed = otherPage && !showOtherPageDraft;
+  draftContent.classList.toggle("hidden", collapsed);
+  toggleDraftBtn.classList.toggle("hidden", !otherPage);
+  toggleDraftBtn.setAttribute("aria-expanded", String(!collapsed));
+  toggleDraftBtn.textContent = collapsed ? "別ページの下書きを表示" : "下書きを折りたたむ";
+  if (collapsed) clearCopyConfirmation();
+  answerList.querySelectorAll(".copy-answer").forEach(button => {
+    const index = Number(button.closest(".answer").dataset.fieldIndex);
+    button.disabled = collapsed || !answers.get(index)?.text.trim();
+  });
+  updateAnalysisButtons();
+}
+
+async function refreshActiveUrl() {
+  const query = ++activeTabQuery;
+  const tab = await getActiveTab().catch(() => undefined);
+  if (query !== activeTabQuery) return;
+  if (tab?.url !== activeUrl || tab?.id !== activeTabId) {
+    activeUrl = tab?.url;
+    activeTabId = tab?.id;
+    showOtherPageDraft = false;
+    clearCopyConfirmation();
+  }
+  updateDraftAccess();
+}
+
+function renderDraftSource() {
+  const prefix = previousDraft ? "前回の下書き" : "下書きの出典";
+  const url = draft.sourceUrl || "URL を取得できませんでした";
+  draftSourceText.textContent = `${prefix}：${url}（${new Date(draft.savedAt).toLocaleString("ja-JP")}）`;
+  draftSource.classList.remove("hidden");
+}
+
+function saveDraft() {
+  draft.savedAt = Date.now();
+  renderDraftSource();
+  const snapshot = {
+    ...draft,
+    answersSoFar: [...answers.values()],
+    failures: [...failures].map(([fieldIndex, note]) => ({ fieldIndex, note })),
+  };
+  draftWrite = draftWrite.then(async () => {
+    try {
+      await chrome.storage.session.set({ [DRAFT_KEY]: snapshot });
+      draftStorageStatus.textContent = "";
+    } catch (error) {
+      draftStorageStatus.textContent = `下書きを保存できませんでした（${error.message}）。`;
+    }
+  });
+  return draftWrite;
+}
+
+function renderDraft(diagnostics, waiting) {
+  writingFields.clear();
+  let choices = 0;
+  const cards = document.createDocumentFragment();
+  for (const field of draft.fields) {
+    if (WRITING_TYPES.has(field.type)) writingFields.set(field.index, field);
+    else if (CHOICE_TYPES.has(field.type)) choices++;
+    else continue;
+    cards.append(createAnswerCard(field, waiting));
+  }
+  clearCopyConfirmation();
+  answerList.replaceChildren(cards);
+  answersSection.classList.toggle("hidden", !writingFields.size && !choices);
+  renderFields(draft.fields);
+  fieldSummary.textContent = `生成対象 ${writingFields.size}件／選択項目 ${choices}件／対象外 ${draft.fields.length - writingFields.size - choices}件`;
+  const skipped = [
+    diagnostics?.crossOriginFrames > 0 ? `読み取れなかったフレーム ${diagnostics.crossOriginFrames}件` : "",
+    diagnostics?.skippedHidden > 0 ? `非表示のため除外した項目 ${diagnostics.skippedHidden}件` : "",
+  ].filter(Boolean);
+  extractionDiagnostics.textContent = skipped.length
+    ? `${skipped.join("／")}があります（ページの構造により一部を取得できません）` : "";
+  renderDraftSource();
+  updateDraftAccess();
+}
+
+async function restoreDraft() {
+  try {
+    const { [DRAFT_KEY]: saved } = await chrome.storage.session.get(DRAFT_KEY);
+    if (!saved) return;
+    const { sourceUrl, sourceTabId, savedAt, fields, answersSoFar, failures: savedFailures } = saved;
+    draft = { sourceUrl, sourceTabId, savedAt, fields };
+    previousDraft = true;
+    for (const answer of answersSoFar) answers.set(answer.fieldIndex, answer);
+    for (const { fieldIndex, note } of savedFailures) failures.set(fieldIndex, note);
+    renderDraft(undefined, false);
+  } catch (error) {
+    draftStorageStatus.textContent = `下書きを読み込めませんでした（${error.message}）。`;
+  }
+}
+
+function clearCopyConfirmation() {
+  if (!copyConfirmation) return;
+  clearTimeout(copyConfirmation.timer);
+  copyConfirmation.button.textContent = COPY_LABEL;
+  copyConfirmation = undefined;
+}
+
+function copyAnswer(button, text, status, over) {
+  if (button.disabled) return;
+  const confirmed = copyConfirmation?.button === button && performance.now() < copyConfirmation.deadline;
+  clearCopyConfirmation();
+  if (!over || confirmed) {
+    copyText(text, status);
+    return;
+  }
+  button.textContent = "上限超過のままコピーしますか？";
+  copyConfirmation = {
+    button, deadline: performance.now() + 3_000, timer: setTimeout(clearCopyConfirmation, 3_000),
+  };
+}
+
+function createAnswerCard(field, waiting = false) {
   const card = document.createElement("article");
   card.className = "sub-block answer";
   card.dataset.fieldIndex = field.index;
@@ -101,41 +257,69 @@ function createAnswerCard(field, answer) {
   limit.textContent = `文字数条件 ${formatLength(field)}`;
   card.append(title, limit);
 
-  if (!answer) {
-    card.dataset.state = "pending";
-    const waiting = document.createElement("p");
-    waiting.className = "status";
-    waiting.textContent = "回答を待機中…";
-    card.append(waiting);
+  if (CHOICE_TYPES.has(field.type)) {
+    card.dataset.state = "reference";
+    const badge = document.createElement("p");
+    badge.className = "answer-count";
+    badge.textContent = "選択項目（生成対象外）";
+    const options = document.createElement("ul");
+    for (const option of field.options ?? []) {
+      const item = document.createElement("li");
+      item.textContent = option;
+      options.append(item);
+    }
+    card.append(badge, options);
     return card;
   }
-  card.dataset.state = answer.failed ? "failed" : "ready";
 
+  const answer = answers.get(field.index);
+  const failure = failures.get(field.index);
+  const conflict = contradiction(field);
+  if (conflict || (waiting && !answer && !failure)) {
+    card.dataset.state = conflict ? "failed" : "pending";
+    const message = document.createElement("p");
+    message.className = "status";
+    message.textContent = conflict || "回答を待機中…";
+    card.append(message);
+    return card;
+  }
+  card.dataset.state = failure ? "failed" : answer ? "ready" : "unanswered";
+
+  const text = answer?.text ?? "";
+  const hasText = Boolean(text.trim());
   const count = document.createElement("p");
-  const actual = [...answer.text].length;
+  const actual = [...text].length;
+  const utf16 = text.length;
   const { min, max } = field.length;
-  const over = (max !== null && actual > max) || (field.maxLength !== null && answer.text.length > field.maxLength);
+  const over = (max !== null && actual > max) || (field.maxLength !== null && utf16 > field.maxLength);
   const under = min !== null && actual < min;
   count.className = "answer-count";
   if (over) count.classList.add("over-limit");
   else if (under) count.classList.add("under-limit");
   const warning = [over ? "上限超過" : "", under ? "下限未満" : ""].filter(Boolean).join("・");
-  count.textContent = `${actual} 字${warning ? `（${warning}）` : ""}`;
+  count.textContent = `${actual} 字${utf16 !== actual ? `（UTF-16では${utf16}字）` : ""}${warning ? `（${warning}）` : ""}`;
 
   const body = document.createElement("p");
   body.className = "answer-text";
-  body.textContent = answer.text || "回答なし";
-  card.append(count, body);
-  if (answer.materialRefs.length) {
+  body.textContent = hasText ? text : answer || failure ? "回答なし" : "未生成";
+  if (answer || failure) card.append(count);
+  if (answer && !hasText) {
+    const badge = document.createElement("p");
+    badge.className = "answer-count";
+    badge.textContent = "素材不足";
+    card.append(" ", badge);
+  }
+  card.append(body);
+  if (answer?.materialRefs.length) {
     const refs = document.createElement("p");
     refs.className = "field-meta";
     refs.textContent = `引用素材 ${answer.materialRefs.join("、")}`;
     card.append(refs);
   }
-  if (answer.note) {
+  if (failure || answer?.note) {
     const note = document.createElement("p");
     note.className = "field-meta";
-    note.textContent = answer.note;
+    note.textContent = failure || answer.note;
     card.append(note);
   }
 
@@ -144,15 +328,16 @@ function createAnswerCard(field, answer) {
   status.setAttribute("role", "status");
   const copy = document.createElement("button");
   copy.type = "button";
-  copy.disabled = !answer.text;
-  copy.textContent = "回答をコピー";
-  copy.addEventListener("click", () => copyText(answer.text, status));
+  copy.className = "copy-answer";
+  copy.disabled = (!sameDraftPage() && !showOtherPageDraft) || !hasText;
+  copy.textContent = COPY_LABEL;
+  copy.addEventListener("click", () => copyAnswer(copy, text, status, over));
   const regenerate = document.createElement("button");
   regenerate.type = "button";
   regenerate.className = "secondary regenerate";
-  regenerate.disabled = busy || !nativeReady;
+  regenerate.disabled = busy || !nativeReady || !sameDraftPage();
   regenerate.textContent = "再生成";
-  regenerate.addEventListener("click", () => regenerateAnswer(field, card, status));
+  regenerate.addEventListener("click", () => regenerateAnswer(field, status));
   const actions = document.createElement("div");
   actions.className = "actions";
   actions.append(copy, regenerate);
@@ -160,34 +345,34 @@ function createAnswerCard(field, answer) {
   return card;
 }
 
-function renderAnswers() {
-  const cards = document.createDocumentFragment();
-  for (const field of fieldsByIndex.values()) cards.append(createAnswerCard(field));
-  answerList.replaceChildren(cards);
-  answersSection.classList.toggle("hidden", !fieldsByIndex.size);
+function replaceAnswerCard(field) {
+  const card = answerList.querySelector(`[data-field-index="${field.index}"]`);
+  if (copyConfirmation && card.contains(copyConfirmation.button)) clearCopyConfirmation();
+  const replacement = createAnswerCard(field);
+  card.replaceWith(replacement);
+  return replacement;
 }
 
-function showGenerated(generated) {
+function showBatch(generated = [], failure) {
   for (const answer of generated) {
-    const field = fieldsByIndex.get(answer.fieldIndex);
-    if (!field || answers.has(field.index)) continue;
+    const field = writingFields.get(answer.fieldIndex);
+    if (!field || answers.has(field.index) || failures.has(field.index)) continue;
     answers.set(field.index, answer);
-    answerList.querySelector(`[data-field-index="${field.index}"]`).replaceWith(createAnswerCard(field, answer));
+    replaceAnswerCard(field);
   }
-}
-
-function showFailure({ fieldIndices, error }) {
-  showGenerated(fieldIndices.map(fieldIndex => ({
-    fieldIndex, text: "", charCount: 0, materialRefs: [], failed: true,
-    note: `回答の生成に失敗しました（${error.message}）`,
-  })));
+  for (const index of failure?.fieldIndices ?? []) {
+    const field = writingFields.get(index);
+    if (!field || answers.has(index) || failures.has(index)) continue;
+    failures.set(index, `回答の生成に失敗しました（${failure.error.message}）`);
+    replaceAnswerCard(field);
+  }
 }
 
 function updateAnalysisButtons() {
   analyzeBtn.disabled = busy || !nativeReady;
   retryNativeBtn.disabled = busy;
   answerList.querySelectorAll(".regenerate").forEach(button => {
-    button.disabled = busy || !nativeReady;
+    button.disabled = busy || !nativeReady || !sameDraftPage();
   });
 }
 
@@ -248,8 +433,8 @@ async function refreshNativeAfterError(error) {
   if (error.code === "HOST_DISCONNECTED" || error.code === "CODEX_UNAVAILABLE") await checkNative();
 }
 
-async function regenerateAnswer(field, card, status) {
-  if (busy || !nativeReady) return;
+async function regenerateAnswer(field, status) {
+  if (busy || !nativeReady || !sameDraftPage() || contradiction(field)) return;
   const source = getMaterialBlocks();
   if (!source.length) {
     status.textContent = EMPTY_MATERIALS;
@@ -257,64 +442,142 @@ async function regenerateAnswer(field, card, status) {
   }
   busy = true;
   updateAnalysisButtons();
-  try {
-    const { answers: [answer] } = await generateAnswers([field], source, { status });
-    if (!answer) throw new Error("Codex から有効な回答が届きませんでした。");
+  let received = false;
+  function applyAnswer(answer) {
+    if (received || !answer) return;
+    received = true;
+    failures.delete(field.index);
     answers.set(field.index, answer);
-    const replacement = createAnswerCard(field, answer);
-    replacement.querySelector(".status").textContent = "再生成が完了しました。";
-    card.replaceWith(replacement);
+    const replacement = replaceAnswerCard(field);
+    if (answer.text.trim()) replacement.querySelector(".status").textContent = "再生成が完了しました。";
+  }
+  try {
+    const tab = await getActiveTab();
+    if (!tab?.url || tab.url !== draft.sourceUrl) return;
+    const result = await generateAnswers([field], source, {
+      status,
+      onBatch: batch => {
+        applyAnswer(batch.answers?.find(answer => answer.fieldIndex === field.index));
+        saveDraft();
+      },
+    });
+    if (!received) {
+      const answer = result.answers.find(item => item.fieldIndex === field.index);
+      if (!answer) throw new Error(result.failures?.[0]?.error.message || "Codex から有効な回答が届きませんでした。");
+      applyAnswer(answer);
+      saveDraft();
+    }
+    if (!previousDraft) showGenerationSummary();
   } catch (error) {
     status.textContent = `再生成に失敗しました（${error.message}）。`;
     await refreshNativeAfterError(error);
   } finally {
+    await draftWrite;
     busy = false;
     updateAnalysisButtons();
   }
+}
+
+function showGenerationSummary(error) {
+  const succeeded = [...answers.values()].filter(({ text }) => text.trim()).length;
+  const empty = answers.size - succeeded;
+  const summary = [
+    succeeded ? `${succeeded} 件の回答生成が完了しました。` : failures.size ? "生成に失敗しました。" : "",
+    [empty ? `素材不足 ${empty}件` : "", failures.size ? `失敗 ${failures.size}件` : ""].filter(Boolean).join("／"),
+    error?.message,
+  ].filter(Boolean);
+  analysisStatus.textContent = summary.join(" ") ||
+    (draft.fields.length ? "生成対象の項目がありませんでした。" : "入力欄が見つかりませんでした。");
 }
 
 analyzeBtn.addEventListener("click", async () => {
   if (busy || !nativeReady) return;
   busy = true;
   updateAnalysisButtons();
-  let fields;
   try {
-    await materialsReady;
+    await Promise.all([materialsReady, draftReady]);
     const source = getMaterialBlocks();
     if (!source.length) {
       analysisStatus.textContent = EMPTY_MATERIALS;
       return;
     }
     analysisStatus.textContent = "入力欄を抽出中…";
-    fields = await extractActiveFields();
-    fieldsByIndex = new Map(fields.map(field => [field.index, field]));
-    answers = new Map();
-    renderFields(fields);
-    renderAnswers();
-    if (!fields.length) {
-      analysisStatus.textContent = "入力欄が見つかりませんでした。";
+    let extraction;
+    try {
+      extraction = await extractActiveFields();
+    } catch (error) {
+      if (draft) {
+        previousDraft = true;
+        showOtherPageDraft = false;
+        renderDraftSource();
+        await refreshActiveUrl();
+        analysisStatus.textContent = "抽出に失敗しました。前回の下書きを表示しています";
+      } else {
+        analysisStatus.textContent = `抽出に失敗しました（${error.message}）。`;
+      }
       return;
     }
-    const { answers: generated, failures = [] } = await generateAnswers(fields, source, {
-      onBatch: result => {
-        if (Array.isArray(result.answers)) showGenerated(result.answers);
-        if (result.failure) showFailure(result.failure);
-      },
+    const { fields, diagnostics, sourceUrl, sourceTabId } = extraction;
+    draft = { sourceUrl, sourceTabId, savedAt: Date.now(), fields };
+    previousDraft = false;
+    showOtherPageDraft = false;
+    answers.clear();
+    failures.clear();
+    for (const field of fields) {
+      if (!WRITING_TYPES.has(field.type)) continue;
+      const message = contradiction(field);
+      if (message) failures.set(field.index, message);
+    }
+    renderDraft(diagnostics, true);
+    await Promise.all([saveDraft(), refreshActiveUrl()]);
+
+    const targets = [...writingFields.values()].filter(field => !failures.has(field.index));
+    if (!targets.length) {
+      showGenerationSummary();
+      return;
+    }
+    let generationError;
+    try {
+      const result = await generateAnswers(targets, source, {
+        onBatch: batch => {
+          showBatch(Array.isArray(batch.answers) ? batch.answers : [], batch.failure);
+          saveDraft();
+        },
+      });
+      showBatch(result.answers);
+      result.failures?.forEach(failure => showBatch([], failure));
+    } catch (error) {
+      generationError = error;
+    }
+    showBatch([], {
+      fieldIndices: targets.map(field => field.index),
+      error: generationError ?? new Error("Codex から有効な回答が届きませんでした。"),
     });
-    showGenerated(generated);
-    failures.forEach(showFailure);
-    const failedCount = failures.reduce((count, failure) => count + failure.fieldIndices.length, 0);
-    analysisStatus.textContent = `${generated.length} 件の回答生成が完了しました。` +
-      (failedCount ? ` ${failedCount} 件の生成に失敗しました。` : "");
-  } catch (error) {
-    if (fields) showFailure({ fieldIndices: fields.map(field => field.index), error });
-    analysisStatus.textContent = `分析に失敗しました（${error.message}）。`;
-    await refreshNativeAfterError(error);
+    await saveDraft();
+    showGenerationSummary(generationError);
+    if (generationError) await refreshNativeAfterError(generationError);
   } finally {
     busy = false;
     updateAnalysisButtons();
   }
 });
 
+function clearConfirmationOnOtherCard(event) {
+  const card = event.target.closest(".answer");
+  if (card && copyConfirmation && !card.contains(copyConfirmation.button)) clearCopyConfirmation();
+}
+
+answerList.addEventListener("pointerdown", clearConfirmationOnOtherCard, true);
+answerList.addEventListener("click", clearConfirmationOnOtherCard, true);
+toggleDraftBtn.addEventListener("click", () => {
+  showOtherPageDraft = !showOtherPageDraft;
+  updateDraftAccess();
+});
+chrome.tabs.onActivated.addListener(refreshActiveUrl);
+chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+  if (tab.active && (change.url !== undefined || change.status === "complete")) refreshActiveUrl();
+});
+const draftReady = restoreDraft();
+refreshActiveUrl();
 retryNativeBtn.addEventListener("click", checkNative);
 checkNative();

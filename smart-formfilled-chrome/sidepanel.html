@@ -57,11 +57,20 @@
         <button type="button" id="retryNativeBtn" class="secondary hidden">Codex を再検出</button>
         <p id="nativeStatus" class="status" role="status"></p>
         <p id="analysisStatus" class="status" role="status"></p>
-        <ol id="fieldList" class="field-list"></ol>
-        <section id="answersSection" class="hidden" aria-labelledby="answersTitle">
-          <h2 class="block-title" id="answersTitle">回答案</h2>
-          <div id="answerList"></div>
-        </section>
+        <p id="fieldSummary" class="status" role="status"></p>
+        <p id="extractionDiagnostics" class="status field-meta"></p>
+        <p id="draftStorageStatus" class="status" role="status"></p>
+        <div id="draftSource" class="sub-block hidden">
+          <p id="draftSourceText" class="field-meta"></p>
+          <button type="button" id="toggleDraftBtn" class="secondary hidden" aria-controls="draftContent"></button>
+        </div>
+        <div id="draftContent" class="hidden">
+          <ol id="fieldList" class="field-list"></ol>
+          <section id="answersSection" class="hidden" aria-labelledby="answersTitle">
+            <h2 class="block-title" id="answersTitle">回答案</h2>
+            <div id="answerList"></div>
+          </section>
+        </div>
       </section>
     </main>
   </div>

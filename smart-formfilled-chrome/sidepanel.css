@@ -238,6 +238,15 @@ button:disabled {
   font-size: 12px;
 }
 
+#draftSource {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+#toggleDraftBtn {
+  margin-top: 8px;
+}
+
 #answersSection {
   margin-top: 20px;
 }

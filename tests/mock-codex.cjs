@@ -110,6 +110,17 @@ if (process.argv[2] === "--version") {
       writeFileSync("answer.json", JSON.stringify({ answers }));
       return;
     }
+    if (request.materials.some(({ body }) => body === "slice c fixture")) {
+      assert.deepEqual(request.fields.map(({ index, type }) => [index, type]),
+        [[1, "textarea"], [2, "text"], [9, "richtext"]]);
+      const textByIndex = { 1: "🌱", 2: "", 9: "本文" };
+      const answers = request.fields.map(({ index }) => ({
+        fieldIndex: index, text: textByIndex[index], charCount: 0, materialRefs: [],
+        note: index === 2 ? "この設問に使える素材がありません。" : "",
+      }));
+      writeFileSync("answer.json", JSON.stringify({ answers }));
+      return;
+    }
     const defect = request.materials.find(({ body }) => body.startsWith("partial answer: "))?.body.slice("partial answer: ".length);
     if (defect) {
       const [first, defective, last] = request.fields.map(({ index }) => ({

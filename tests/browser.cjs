@@ -54,6 +54,17 @@ async function registerHost(profile, hostOrigin) {
   }));
 }
 
+function recordClipboard(page) {
+  return page.evaluate(() => {
+    const clipboard = navigator.clipboard;
+    const original = clipboard.writeText.bind(clipboard);
+    clipboard.writeText = async value => {
+      await original(value);
+      globalThis.copiedAnswerForTest = value;
+    };
+  });
+}
+
 async function main() {
   const profile = await mkdtemp(join(tmpdir(), "jp-es-fixtures-"));
   const extension = resolve(__dirname, "../smart-formfilled-chrome");
@@ -88,6 +99,9 @@ async function main() {
     console.log(`扩展 ID：${extensionId}`);
     const panel = await context.newPage();
     await panel.goto(new URL("sidepanel.html", worker.url()).href);
+    // Exercise the panel as a tab without taking the form tab out of the foreground.
+    const panelSession = await context.newCDPSession(panel);
+    await panelSession.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await panel.getByRole("button", { name: "素材", exact: true }).click();
     const model = panel.getByLabel("モデル", { exact: true });
     const effort = panel.getByLabel("推論の強さ（effort）", { exact: true });
@@ -136,7 +150,7 @@ async function main() {
       });
       assert.match(await panel.locator("#analysisStatus").textContent(), /回答生成が完了しました/);
       assert.equal(await panel.locator("#fieldList li").count(), expected.length);
-      const fields = await panel.evaluate(() => extractActiveFields());
+      const { fields } = await panel.evaluate(() => extractActiveFields());
       assert.deepEqual(fields.map(({ index }) => index), expected.map((_, i) => i + 1));
       assert.deepEqual(fields.map(({ question, type, id, name, maxLength, placeholder, length }) =>
         [question, type, id, name, maxLength, placeholder, length.min, length.max, length.requirements]), expected);
@@ -147,9 +161,12 @@ async function main() {
       }));
       assert.deepEqual(after, { mutations: 0, events: 0, values: before });
       assert.equal(await panel.locator("#answerList .answer").count(), expected.length);
+      const choices = expected.filter(([, type]) => type === "select").length;
+      assert.equal(await panel.locator("#fieldSummary").textContent(),
+        `生成対象 ${expected.length - choices}件／選択項目 ${choices}件／対象外 0件`);
       if (real) {
         const generated = await panel.evaluate(() => [...answers.values()]);
-        assert.equal(generated.length, expected.length);
+        assert.equal(generated.length, expected.length - choices);
         assert.ok(generated.some(answer => answer.text));
         assert.ok(generated.some(answer => !answer.text && answer.note));
         const summary = generated.map(({ fieldIndex, text, charCount, materialRefs, note }) => ({
@@ -162,21 +179,16 @@ async function main() {
         const third = panel.locator('[data-field-index="3"]');
         assert.equal(await second.locator(".over-limit").textContent(), "401 字（上限超過）");
         assert.equal(await third.locator(".under-limit").textContent(), "199 字（下限未満）");
-        assert.equal(await panel.locator('[data-field-index="4"]').getByRole("button", { name: "回答をコピー" }).isDisabled(), true);
+        const reference = panel.locator('[data-field-index="4"]');
+        assert.equal(await reference.getByText("選択項目（生成対象外）").count(), 1);
+        assert.deepEqual(await reference.locator("li").allTextContents(), ["東京"]);
+        assert.equal(await reference.getByRole("button").count(), 0);
         assert.equal(await first.locator(".answer-text").textContent(), "試験用");
-        await panel.bringToFront();
-        await panel.evaluate(() => {
-          const clipboard = navigator.clipboard;
-          const original = clipboard.writeText.bind(clipboard);
-          clipboard.writeText = async value => {
-            await original(value);
-            globalThis.copiedAnswerForTest = value;
-          };
-        });
-        await first.getByRole("button", { name: "回答をコピー" }).click();
+        await recordClipboard(panel);
+        await first.getByRole("button", { name: "回答をコピー" }).evaluate(button => button.click());
         await first.getByText("コピーしました。", { exact: true }).waitFor();
         assert.equal(await panel.evaluate(() => globalThis.copiedAnswerForTest), "試験用");
-        await second.getByRole("button", { name: "再生成" }).click();
+        await second.getByRole("button", { name: "再生成" }).evaluate(button => button.click());
         await second.getByText("再生成が完了しました。").waitFor();
         assert.equal(await second.locator(".answer-text").textContent(), "再生成した回答");
         assert.equal(await third.locator(".under-limit").textContent(), "199 字（下限未満）");
@@ -194,12 +206,13 @@ async function main() {
       });
       await panel.getByText("failure.md（1 ブロック）").waitFor();
       const second = panel.locator('[data-field-index="2"]');
-      await second.getByRole("button", { name: "再生成" }).click();
+      await second.getByRole("button", { name: "再生成" }).evaluate(button => button.click());
       await second.getByText(/再生成に失敗しました/).waitFor();
       assert.equal(await second.locator(".answer-text").textContent(), "作".repeat(401));
       await page.bringToFront();
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
       await panel.locator("#analysisStatus").getByText(/有効な回答を返しませんでした/).waitFor();
+      assert.match(await panel.locator("#analysisStatus").textContent(), /^生成に失敗しました。 失敗 3件/);
       assert.equal(await panel.locator("#fieldList li").count(), cases.at(-1).fields.length);
       console.log("Host unavailable fallback, native ping, generation, and invalid JSON recovery OK");
 
@@ -211,6 +224,7 @@ async function main() {
       });
       await panel.reload();
       await panel.getByRole("button", { name: "素材", exact: true }).click();
+      await recordClipboard(panel);
       await panel.waitForFunction(() => !document.querySelector("#analyzeBtn").disabled);
       assert.equal(await model.inputValue(), "gpt-6.2-sol");
       assert.equal(await effort.inputValue(), "high");
@@ -236,10 +250,22 @@ async function main() {
       assert.deepEqual(await cardOrder(), expectedOrder);
       assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 8);
       assert.equal(await panel.locator('#answerList [data-state="pending"]').getByText("回答を待機中…").count(), 62);
-      await panel.bringToFront();
-      await first.getByRole("button", { name: "回答をコピー" }).click();
+      await first.getByRole("button", { name: "回答をコピー" }).evaluate(button => button.click());
       await first.getByText("コピーしました。", { exact: true }).waitFor();
       assert.equal(await panel.locator("#analyzeBtn").isDisabled(), true);
+      await panel.waitForFunction(async url => {
+        const { jpesDraftsV1: draft } = await chrome.storage.session.get("jpesDraftsV1");
+        return draft?.sourceUrl === url && draft.fields.length === 70 && draft.answersSoFar.length === 8;
+      }, batchUrl);
+      const otherPage = await context.newPage();
+      const otherUrl = `${origin}/other.html`;
+      await otherPage.route(otherUrl, route => route.fulfill({ contentType: "text/html", body: "<p>別のページ</p>" }));
+      await otherPage.goto(otherUrl);
+      await otherPage.bringToFront();
+      await panel.locator("#toggleDraftBtn").getByText("別ページの下書きを表示").waitFor();
+      assert.equal(await first.locator(".copy-answer").isDisabled(), true);
+      assert.equal(await panel.locator("#draftSource").isVisible(), true);
+      assert.match(await panel.locator("#draftSource").innerText(), /batch\.html/);
       await writeFile(join(batchGate, "release-2"), "");
 
       await panel.locator("#analysisStatus").getByText(/秒経過、3 \/ 9 バッチ/).waitFor();
@@ -248,16 +274,22 @@ async function main() {
       assert.equal(await panel.locator('#answerList [data-state="pending"]').count(), 54);
       assert.equal(await first.getByText("コピーしました。", { exact: true }).count(), 1);
       assert.equal(await panel.locator("#answerList").getByText(/回答の生成に失敗しました.*stderr: ERROR: network error/).count(), 8);
+      assert.equal(await panel.locator("#draftSource").isVisible(), true);
+      await panel.waitForFunction(async () => {
+        const { jpesDraftsV1: draft } = await chrome.storage.session.get("jpesDraftsV1");
+        return draft?.answersSoFar.length === 8 && draft.failures.length === 8;
+      });
+      await page.bringToFront();
       await writeFile(join(batchGate, "release-3"), "");
 
-      await panel.locator("#analysisStatus").getByText("62 件の回答生成が完了しました。 8 件の生成に失敗しました。").waitFor();
+      await panel.locator("#analysisStatus").getByText("62 件の回答生成が完了しました。 失敗 8件").waitFor();
       assert.deepEqual(await cardOrder(), expectedOrder);
       assert.equal(await panel.locator('#answerList [data-state="pending"]').count(), 0);
       assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 62);
       assert.equal(await panel.locator('[data-field-index="8"] .answer-text').textContent(), "回答 8");
       assert.equal(await panel.locator('[data-field-index="70"] .answer-text').textContent(), "回答 70");
       const failed = panel.locator('[data-field-index="9"]');
-      await failed.getByRole("button", { name: "再生成" }).click();
+      await failed.getByRole("button", { name: "再生成" }).evaluate(button => button.click());
       await failed.getByText("再生成が完了しました。").waitFor();
       assert.equal(await failed.locator(".answer-text").textContent(), "回答 9");
       console.log("70 fields in 9 batches, persisted options, early copy, waiting and partial failure states, and per-field retry OK");
@@ -268,7 +300,7 @@ async function main() {
         name: "unavailable.md", mimeType: "text/markdown", buffer: Buffer.from("model unavailable"),
       });
       await panel.getByText("unavailable.md（1 ブロック）").waitFor();
-      await first.getByRole("button", { name: "再生成" }).click();
+      await first.getByRole("button", { name: "再生成" }).evaluate(button => button.click());
       await first.getByText("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.",
         { exact: false }).waitFor();
       console.log("Unsupported model diagnostic reached the panel verbatim");
@@ -296,7 +328,7 @@ async function main() {
       await panel.waitForFunction(() => getMaterialBlocks().some(({ body }) => body === "partial answer: refs title"));
       await openFields(3);
       await panel.locator("#analyzeBtn").evaluate(button => button.click());
-      await panel.locator("#analysisStatus").getByText("2 件の回答生成が完了しました。 1 件の生成に失敗しました。").waitFor();
+      await panel.locator("#analysisStatus").getByText("2 件の回答生成が完了しました。 失敗 1件").waitFor();
       assert.equal(await panel.locator('#answerList [data-state="ready"]').count(), 2);
       assert.equal(await panel.locator('#answerList [data-state="failed"]').count(), 1);
       assert.equal(await panel.locator('[data-field-index="2"]').getAttribute("data-state"), "failed");
@@ -316,6 +348,156 @@ async function main() {
       await panel.locator("#analysisStatus").getByText("3 件の回答生成が完了しました。", { exact: true }).waitFor();
       assert.deepEqual(await panel.locator("#answerList .answer-text").allTextContents(), Array(3).fill("旧 Host の回答"));
       console.log("Login retry, 24 large streamed answers, partial batch recovery and legacy final replies OK");
+
+      await summaryFile("slice c fixture");
+      await panel.waitForFunction(() => getMaterialBlocks().some(({ body }) => body === "slice c fixture"));
+      const mixedUrl = `${origin}/mixed.html`;
+      await page.route(mixedUrl, route => route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<label>一文字で回答<textarea maxlength="1"></textarea></label>
+          <label>空欄になる設問<input></label>
+          <label>矛盾する設問（10字以上、8字以内）<textarea maxlength="5"></textarea></label>
+          <fieldset><legend>希望コース</legend>
+            <label><input type="radio" name="course">技術</label>
+            <label><input type="radio" name="course">営業</label>
+          </fieldset>
+          <fieldset><legend>興味のある分野</legend>
+            <label><input type="checkbox" name="interest">研究</label>
+            <label><input type="checkbox" name="interest">開発</label>
+          </fieldset>
+          <label>希望地域<select><option>東京</option><option>&lt;img src=x&gt;</option></select></label>
+          <label>検索<input type="search"></label>
+          <label>年齢<input type="number"></label>
+          <div contenteditable="true" aria-label="補足"></div>
+          <div hidden><input></div>
+          <iframe sandbox srcdoc="<input>"></iframe>`,
+      }));
+      await page.goto(mixedUrl);
+      await page.bringToFront();
+      const sourceTabId = await panel.evaluate(async () => (await getActiveTab()).id);
+      await panel.evaluate(() => {
+        const original = callNative;
+        callNative = (request, callbacks) => {
+          globalThis.hostFieldIndicesForTest = request.fields.map(({ index }) => index);
+          callNative = original;
+          return original(request, callbacks);
+        };
+      });
+      await panel.locator("#analyzeBtn").evaluate(button => button.click());
+      await panel.locator("#analysisStatus").getByText("2 件の回答生成が完了しました。 素材不足 1件／失敗 1件",
+        { exact: true }).waitFor();
+      assert.deepEqual(await panel.evaluate(() => globalThis.hostFieldIndicesForTest), [1, 2, 9]);
+      assert.equal(await panel.locator("#fieldSummary").textContent(), "生成対象 4件／選択項目 3件／対象外 2件");
+      assert.equal(await panel.locator("#extractionDiagnostics").textContent(),
+        "読み取れなかったフレーム 1件／非表示のため除外した項目 1件があります（ページの構造により一部を取得できません）");
+      assert.deepEqual(await cardOrder(), [1, 2, 3, 4, 5, 6, 9]);
+      const empty = cards.filter({ hasText: "空欄になる設問" });
+      assert.equal(await empty.locator(".answer-text").textContent(), "回答なし");
+      assert.equal(await empty.getByText("素材不足", { exact: true }).count(), 1);
+      assert.equal(await empty.locator(".copy-answer").isDisabled(), true);
+      const conflict = cards.filter({ hasText: "矛盾する設問" });
+      assert.equal(await conflict.getAttribute("data-state"), "failed");
+      assert.equal(await conflict.locator(".status").textContent(),
+        "制約が矛盾しています（最低10字／上限5字）。ページ側の指定を確認してください");
+      assert.equal(await conflict.getByRole("button").count(), 0);
+      const references = cards.filter({ hasText: "選択項目（生成対象外）" });
+      assert.deepEqual(await references.locator("h3").allTextContents(), ["4. 希望コース", "5. 興味のある分野", "6. 希望地域"]);
+      assert.deepEqual(await references.locator("li").allTextContents(), ["技術", "営業", "研究", "開発", "東京", "<img src=x>"]);
+      assert.equal(await references.locator("img, button").count(), 0);
+
+      assert.equal(await first.locator(".over-limit").textContent(), "1 字（UTF-16では2字）（上限超過）");
+      const copy = first.locator(".copy-answer");
+      const copyAnswer = () => copy.evaluate(button => button.click());
+      const confirmLabel = "上限超過のままコピーしますか？";
+      await panel.evaluate(() => { globalThis.copiedAnswerForTest = undefined; });
+      await copyAnswer();
+      assert.equal(await copy.textContent(), confirmLabel);
+      assert.equal(await panel.evaluate(() => globalThis.copiedAnswerForTest), undefined);
+      await empty.locator("h3").evaluate(title => title.click());
+      assert.equal(await copy.textContent(), "回答をコピー");
+      await copyAnswer();
+      await first.getByRole("button", { name: "回答をコピー", exact: true }).waitFor({ timeout: 5_000 });
+      assert.equal(await panel.evaluate(() => globalThis.copiedAnswerForTest), undefined);
+      await copyAnswer();
+      await copyAnswer();
+      await first.getByText("コピーしました。", { exact: true }).waitFor();
+      assert.equal(await panel.evaluate(() => globalThis.copiedAnswerForTest), "🌱");
+
+      const { saved, localDraft } = await panel.evaluate(async () => {
+        const key = "jpesDraftsV1";
+        const [session, local] = await Promise.all([chrome.storage.session.get(key), chrome.storage.local.get(key)]);
+        return { saved: session[key], localDraft: local[key] };
+      });
+      assert.equal(localDraft, undefined);
+      assert.equal(saved.sourceUrl, mixedUrl);
+      assert.equal(saved.sourceTabId, sourceTabId);
+      assert.ok(saved.savedAt > 0);
+      assert.equal(saved.fields.length, 9);
+      assert.deepEqual(saved.answersSoFar.map(({ fieldIndex, text }) => [fieldIndex, text]), [[1, "🌱"], [2, ""], [9, "本文"]]);
+      assert.deepEqual(saved.failures.map(({ fieldIndex }) => fieldIndex), [3]);
+
+      await panel.close();
+      const reopened = await context.newPage();
+      await reopened.goto(new URL("sidepanel.html", worker.url()).href);
+      await reopened.getByRole("button", { name: "素材", exact: true }).click();
+      await otherPage.bringToFront();
+      const sourceBar = reopened.locator("#draftSource");
+      await sourceBar.getByText(`前回の下書き：${mixedUrl}`, { exact: false }).waitFor();
+      assert.match(await sourceBar.locator("p").textContent(), /（.+）$/);
+      const restoredFirst = reopened.locator('#answerList [data-field-index="1"]');
+      const restoredCopy = restoredFirst.locator(".copy-answer");
+      const restoredRetry = restoredFirst.locator(".regenerate");
+      const toggleDraft = sourceBar.getByRole("button", { name: "別ページの下書きを表示" });
+      await toggleDraft.waitFor();
+      assert.equal(await restoredFirst.isVisible(), false);
+      assert.equal(await restoredCopy.isDisabled(), true);
+      assert.equal(await restoredRetry.isDisabled(), true);
+      await toggleDraft.evaluate(button => button.click());
+      await restoredFirst.waitFor();
+      assert.equal(await restoredFirst.locator(".answer-text").textContent(), "🌱");
+      assert.equal(await restoredCopy.isEnabled(), true);
+      assert.equal(await restoredRetry.isDisabled(), true);
+
+      await page.bringToFront();
+      await reopened.waitForFunction(() => !document.querySelector('#answerList [data-field-index="1"] .regenerate').disabled);
+      assert.equal(await restoredCopy.isEnabled(), true);
+      await otherPage.goto("chrome://version");
+      await otherPage.bringToFront();
+      await toggleDraft.waitFor();
+      assert.equal(await restoredCopy.isDisabled(), true);
+      await reopened.locator("#analyzeBtn").evaluate(button => button.click());
+      await reopened.locator("#analysisStatus").getByText("抽出に失敗しました。前回の下書きを表示しています", { exact: true }).waitFor();
+      assert.deepEqual(await reopened.evaluate(async () => (await chrome.storage.session.get("jpesDraftsV1")).jpesDraftsV1), saved);
+      await toggleDraft.evaluate(button => button.click());
+      assert.equal(await restoredCopy.isEnabled(), true);
+      assert.equal(await restoredRetry.isDisabled(), true);
+
+      const choicesUrl = `${origin}/choices.html`;
+      await otherPage.route(choicesUrl, route => route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: "<label>希望地域<select><option>東京</option></select></label><div hidden><input></div>",
+      }));
+      await otherPage.goto(choicesUrl);
+      await reopened.evaluate(() => {
+        const original = callNative;
+        callNative = (...args) => {
+          globalThis.sentToHostForTest = true;
+          return original(...args);
+        };
+      });
+      await reopened.locator("#analyzeBtn").evaluate(button => button.click());
+      await reopened.locator("#analysisStatus").getByText("生成対象の項目がありませんでした。", { exact: true }).waitFor();
+      assert.equal(await reopened.evaluate(() => globalThis.sentToHostForTest), undefined);
+      assert.equal(await reopened.locator("#fieldSummary").textContent(), "生成対象 0件／選択項目 1件／対象外 0件");
+      assert.equal(await reopened.locator("#extractionDiagnostics").textContent(),
+        "非表示のため除外した項目 1件があります（ページの構造により一部を取得できません）");
+      assert.equal(await toggleDraft.count(), 0);
+      assert.equal(await reopened.locator('#answerList [data-state="reference"]').isVisible(), true);
+      const refreshed = await reopened.evaluate(async () => (await chrome.storage.session.get("jpesDraftsV1")).jpesDraftsV1);
+      assert.equal(refreshed.sourceUrl, choicesUrl);
+      assert.deepEqual(refreshed.answersSoFar, []);
+      assert.deepEqual(refreshed.failures, []);
+      console.log("Writing-only generation, conflicts, diagnostics, empty answer counts, copy confirmation, and session draft restoration OK");
     }
   } finally {
     await context?.close();

@@ -1,4 +1,4 @@
-# JP ES Form Assistant 2.1.0
+# JP ES Form Assistant 2.1.1
 
 [日本語](README.md) | **English** | [简体中文](README.zh-CN.md)
 

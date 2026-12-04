@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JP ES Form Assistant",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAovtc2tc5LaRQ+0dLdd2yImdcKDM2/mIrDQgFOPm2+P557p67Dj4dOgVVgvrUk5VcXgiwceF9RmcNYN3/XHZsimxpWy6B3vo61yM754j755Hu+mxzhx6yndjPVjViIwaJAWVBRzvTWAYAPfMbbR2WJaiEe9Evy9GGoYPBKZX26ppKAkIBHnZVQrqCipOrREahRWduVbButEe9FDgu6I19mwrCVXyjHtCPgBqdVDhFxgG7CRpkoUq7yriIHON8REWiohFyZTXGzY5flLk9Z0fbzAJgfiUka/7wOyBWH+BAgefo5t91sF2ZeqQR8OcikAX9rH7wCkMYG93TJMSEg50s9wIDAQAB",
   "description": "日本の就職活動向け ES 作成・クリップボード補助",
   "permissions": ["storage", "activeTab", "scripting", "sidePanel", "clipboardWrite", "nativeMessaging"],

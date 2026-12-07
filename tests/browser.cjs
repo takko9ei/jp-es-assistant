@@ -580,7 +580,7 @@ async function main() {
       await page.route(mixedUrl, route => route.fulfill({
         contentType: "text/html; charset=utf-8",
         body: `<label>一文字で回答<textarea maxlength="1"></textarea></label>
-          <label>空欄になる設問<input></label>
+          <label>空欄になる設問（10字以上）<input></label>
           <label>矛盾する設問（10字以上、8字以内）<textarea maxlength="5"></textarea></label>
           <fieldset><legend>希望コース</legend>
             <label><input type="radio" name="course">技術</label>
@@ -619,6 +619,8 @@ async function main() {
       const empty = cards.filter({ hasText: "空欄になる設問" });
       assert.equal(await empty.locator(".answer-text").textContent(), "回答なし");
       assert.equal(await empty.getByText("素材不足", { exact: true }).count(), 1);
+      assert.equal(await empty.locator(".under-limit, .over-limit, .material-refs").count(), 0);
+      assert.equal(await empty.getByText("回答本文がありません。素材と設問の条件を確認してください。", { exact: true }).count(), 1);
       assert.equal(await empty.locator(".copy-answer").isDisabled(), true);
       const conflict = cards.filter({ hasText: "矛盾する設問" });
       assert.equal(await conflict.getAttribute("data-state"), "failed");

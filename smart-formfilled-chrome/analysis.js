@@ -321,11 +321,11 @@ function createAnswerCard(field, waiting = false) {
   const text = answer?.text ?? "";
   const hasText = Boolean(text.trim());
   const count = document.createElement("p");
-  const actual = [...text].length;
-  const utf16 = text.length;
+  const actual = hasText ? [...text].length : 0;
+  const utf16 = hasText ? text.length : 0;
   const { min, max } = field.length;
-  const over = (max !== null && actual > max) || (field.maxLength !== null && utf16 > field.maxLength);
-  const under = min !== null && actual < min;
+  const over = hasText && ((max !== null && actual > max) || (field.maxLength !== null && utf16 > field.maxLength));
+  const under = hasText && min !== null && actual < min;
   count.className = "answer-count";
   if (over) count.classList.add("over-limit");
   else if (under) count.classList.add("under-limit");
@@ -343,16 +343,17 @@ function createAnswerCard(field, waiting = false) {
     card.append(" ", badge);
   }
   card.append(body);
-  if (answer?.materialRefs.length) {
+  if (hasText && answer?.materialRefs.length) {
     const refs = document.createElement("p");
     refs.className = "field-meta material-refs";
     renderMaterialRefs(refs, answer);
     card.append(refs);
   }
-  if (failure || answer?.note) {
+  const noteText = failure || answer?.note?.trim() || (answer && !hasText ? "回答本文がありません。素材と設問の条件を確認してください。" : "");
+  if (noteText) {
     const note = document.createElement("p");
     note.className = "field-meta";
-    note.textContent = failure || answer.note;
+    note.textContent = noteText;
     card.append(note);
   }
 

@@ -387,7 +387,14 @@ async function readAnswers(cwd, request) {
       invalidIndices.push(fieldIndex);
       continue;
     }
-    answers.push({ fieldIndex, text, charCount: [...text].length, materialRefs, note });
+    if (text.trim()) {
+      answers.push({ fieldIndex, text, charCount: [...text].length, materialRefs, note });
+    } else {
+      answers.push({
+        fieldIndex, text: "", charCount: 0, materialRefs: [],
+        note: note.trim() || "回答本文がありません。素材と設問の条件を確認してください。",
+      });
+    }
   }
   if (!answers.length) throw invalidOutput();
   return { answers, invalidIndices };
@@ -421,6 +428,7 @@ async function generate({ fields, materials, model, effort }) {
   const started = performance.now();
   const totalBatches = Math.ceil(fields.length / BATCH_SIZE);
   let answered = 0;
+  let nonblank = 0;
   const failures = [];
   const usedTitles = new Set();
   let batch = 1;
@@ -453,13 +461,14 @@ async function generate({ fields, materials, model, effort }) {
       await send(progress);
       answered += answers.length;
       for (const answer of answers) {
+        if (answer.text) nonblank++;
         for (const title of answer.materialRefs) usedTitles.add(title);
       }
     }
   } finally {
     clearInterval(heartbeat);
   }
-  return { status: "done", answered, failures };
+  return { status: "done", answered, nonblank, failures };
 }
 
 async function main() {

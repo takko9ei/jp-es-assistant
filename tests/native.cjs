@@ -82,20 +82,36 @@ async function main() {
         status: "batch", batch: 1, totalBatches: 1, failure: { fieldIndices: [field.index], error: invalid.error },
       });
     }
+    const blankFields = Array.from({ length: 5 }, (_, i) => ({ ...field, index: i + 1 }));
+    const [, mixedBlank, blankDone] = await exchange(mockCLI, {
+      ...request("blank slot fixture"), fields: blankFields,
+    });
+    assert.deepEqual(mixedBlank.answers, [
+      { fieldIndex: 1, text: "試験", charCount: 2, materialRefs: ["経験"], note: "" },
+      { fieldIndex: 2, text: "", charCount: 0, materialRefs: [], note: "回答本文がありません。素材と設問の条件を確認してください。" },
+      { fieldIndex: 3, text: "", charCount: 0, materialRefs: [], note: "関連する素材がありません。" },
+    ]);
+    assert.deepEqual(mixedBlank.failure.fieldIndices, [4, 5]);
+    assert.equal(mixedBlank.failure.error.code, "INVALID_OUTPUT");
+    assert.deepEqual(blankDone, { status: "done", answered: 3, nonblank: 1, failures: [mixedBlank.failure] });
+    const [, allBlank, allBlankDone] = await exchange(mockCLI, request("all blank fixture"));
+    assert.equal(allBlank.answers[0].note, "素材が不足しています。");
+    assert.deepEqual(allBlankDone, { status: "done", answered: 1, nonblank: 0, failures: [] });
+
     const [status, result, generated] = await exchange(mockCLI, request("活動の素材"));
     assert.deepEqual(status, { status: "generating", elapsedSeconds: 0, batch: 1, totalBatches: 1 });
     assert.deepEqual(result, {
       status: "batch", batch: 1, totalBatches: 1,
       answers: [{ fieldIndex: field.index, text: "再生成した回答", charCount: 7, materialRefs: ["経験"], note: "" }],
     });
-    assert.deepEqual(generated, { status: "done", answered: 1, failures: [] });
+    assert.deepEqual(generated, { status: "done", answered: 1, nonblank: 1, failures: [] });
     const unicode = await exchange(mockCLI, request("unicode count"));
     assert.equal(unicode[1].answers[0].text.length, 4);
     assert.equal(unicode[1].answers[0].charCount, 3);
-    assert.deepEqual(unicode.at(-1), { status: "done", answered: 1, failures: [] });
+    assert.deepEqual(unicode.at(-1), { status: "done", answered: 1, nonblank: 1, failures: [] });
     const custom = await exchange(mockCLI, { ...request("custom options"), model: "gpt-6.2-sol", effort: "low" });
     assert.equal(custom[1].answers.length, 1);
-    assert.deepEqual(custom.at(-1), { status: "done", answered: 1, failures: [] });
+    assert.deepEqual(custom.at(-1), { status: "done", answered: 1, nonblank: 1, failures: [] });
     const unavailable = await exchange(mockCLI, { ...request("model unavailable"), model: "gpt-6.2-astra" });
     assert.match(unavailable.at(-1).error.message, /^The 'gpt-6\.2-astra' model is not supported when using Codex with a ChatGPT account\./);
     for (const options of [{ model: "gpt-6.2-sol & echo ignored" }, { effort: "unknown" }]) {
@@ -109,7 +125,7 @@ async function main() {
         ...batchFields[0], description: "チームでの役割を含めてください。", options: ["A", "B"], questionSource: "placeholder",
       }, batchFields[1]],
     });
-    assert.deepEqual(described.at(-1), { status: "done", answered: 2, failures: [] });
+    assert.deepEqual(described.at(-1), { status: "done", answered: 2, nonblank: 2, failures: [] });
     for (const fieldData of [{ description: 1 }, { options: "A" }, { options: ["A", 1] }, { questionSource: null }]) {
       const invalid = await exchange(mockCLI, { ...request("活動の素材"), fields: [{ ...field, ...fieldData }] });
       assert.equal(invalid[0].error.code, "INVALID_REQUEST");
@@ -130,13 +146,19 @@ async function main() {
         status: "batch", batch: 1, totalBatches: 1, answers: [validAnswer(1), validAnswer(3)],
         failure: { fieldIndices: [2], error: batch.failure.error },
       }, defect);
-      assert.deepEqual(done, { status: "done", answered: 2, failures: [batch.failure] }, defect);
+      assert.deepEqual(done, { status: "done", answered: 2, nonblank: 2, failures: [batch.failure] }, defect);
     }
+    const noneValid = await exchange(mockCLI, {
+      ...request("invalid model JSON"), fields: batchFields.slice(0, 9),
+    });
+    const twoFailures = noneValid.filter(({ status }) => status === "batch").map(({ failure }) => failure);
+    assert.deepEqual(twoFailures.map(({ fieldIndices }) => fieldIndices.length), [8, 1]);
+    assert.deepEqual(noneValid.at(-1), { status: "done", answered: 0, nonblank: 0, failures: twoFailures });
     const [, extraIndex, extraIndexDone] = await exchange(mockCLI, {
       ...request("partial answer: extra index"), fields: batchFields.slice(0, 3),
     });
     assert.deepEqual(extraIndex, { status: "batch", batch: 1, totalBatches: 1, answers: [1, 2, 3].map(validAnswer) });
-    assert.deepEqual(extraIndexDone, { status: "done", answered: 3, failures: [] });
+    assert.deepEqual(extraIndexDone, { status: "done", answered: 3, nonblank: 3, failures: [] });
 
     const large = await exchange(mockCLI, { ...request("large answers"), fields: batchFields.slice(0, 24) });
     assert.deepEqual(large.map(({ status }) => status), ["generating", "batch", "generating", "batch", "generating", "batch", "done"]);
@@ -147,7 +169,7 @@ async function main() {
     assert.deepEqual(largeAnswers.map(({ fieldIndex }) => fieldIndex), batchFields.slice(0, 24).map(({ index }) => index));
     assert.ok(largeAnswers.every(({ text, charCount }) => text === "文".repeat(18_000) && charCount === 18_000));
     assert.ok(Buffer.byteLength(JSON.stringify({ answers: largeAnswers })) > 1024 * 1024);
-    assert.deepEqual(large.at(-1), { status: "done", answered: 24, failures: [] });
+    assert.deepEqual(large.at(-1), { status: "done", answered: 24, nonblank: 24, failures: [] });
     assert.ok(Buffer.byteLength(JSON.stringify(large.at(-1))) < 100);
 
     const messages = await exchange(mockCLI, {
@@ -163,7 +185,7 @@ async function main() {
         fieldIndex: index, text: `回答 ${index}`, charCount: [...`回答 ${index}`].length,
         materialRefs: [`素材 ${Math.ceil(index / 8)}`], note: "",
       })));
-    assert.deepEqual(messages.at(-1), { status: "done", answered: 62, failures: [streamed[1].failure] });
+    assert.deepEqual(messages.at(-1), { status: "done", answered: 62, nonblank: 62, failures: [streamed[1].failure] });
 
     // Speed up only the production timers under test, without adding host configuration.
     const timers = join(temp, "timers.cjs");

@@ -103,6 +103,17 @@ if (process.argv[2] === "--version") {
       assert.equal(described.description, "チームでの役割を含めてください。");
       assert.equal(legacy.description, "");
     }
+    const blankFixture = request.materials[0].body;
+    if (blankFixture === "blank slot fixture" || blankFixture === "all blank fixture") {
+      const title = request.materials[0].title;
+      const items = blankFixture === "all blank fixture"
+        ? [["", [], "素材が不足しています。"]]
+        : [["試験", [title], ""], [" \n　", [title], " "], ["", [title], "関連する素材がありません。"], ["", ["未知の参照"], ""]];
+      const answers = request.fields.flatMap(({ index }, i) => items[i]
+        ? [{ fieldIndex: index, text: items[i][0], materialRefs: items[i][1], note: items[i][2], charCount: 999 }] : []);
+      writeFileSync("answer.json", JSON.stringify({ answers }));
+      return;
+    }
     if (request.materials.some(({ body }) => body === "large answers")) {
       const answers = request.fields.map(({ index }) => ({
         fieldIndex: index, text: "文".repeat(18_000), charCount: 0, materialRefs: [], note: "",
@@ -115,8 +126,8 @@ if (process.argv[2] === "--version") {
         [[1, "textarea"], [2, "text"], [9, "richtext"]]);
       const textByIndex = { 1: "🌱", 2: "", 9: "本文" };
       const answers = request.fields.map(({ index }) => ({
-        fieldIndex: index, text: textByIndex[index], charCount: 0, materialRefs: [],
-        note: index === 2 ? "この設問に使える素材がありません。" : "",
+        fieldIndex: index, text: index === 2 ? " \n　" : textByIndex[index], charCount: 0,
+        materialRefs: index === 2 ? [request.materials[0].title] : [], note: "",
       }));
       writeFileSync("answer.json", JSON.stringify({ answers }));
       return;
